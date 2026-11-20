@@ -1,0 +1,31 @@
+appId: app.multibrowser.browser
+productName: multibrowser
+artifactName: "multibrowser ${version}.${ext}"
+files:
+  - main.js
+  - preload.js
+  - tabbar.html
+  - tabbar.js
+  - settings.html
+  - settings.js
+  - settings-preload.js
+  - proxy-config.js
+  - window-features.js
+  - popup-handler.js
+  - context-menu.js
+  - group-order.js
+  - closed-groups.js
+  - package.json
+directories:
+  output: dist-mac
+mac:
+  target:
+    - target: dmg
+      arch: x64
+    - target: zip
+      arch: x64
+  identity: null
+  hardenedRuntime: false
+  minimumSystemVersion: "12.0"
+  category: public.app-category.productivity
+  icon: build/icon.png

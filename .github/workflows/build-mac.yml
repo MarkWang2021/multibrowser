@@ -1,0 +1,30 @@
+name: build-mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install toolchain (Electron pinned for macOS 12 support)
+        run: npm install -D electron@43.8.12 electron-builder@26.15.3
+      - name: Build unpacked app
+        run: npx electron-builder --mac --dir
+      - name: Ad-hoc sign the app
+        run: |
+          codesign --force --deep --sign - "dist-mac/mac/multibrowser.app"
+          codesign --verify --verbose "dist-mac/mac/multibrowser.app"
+      - name: Package dmg and zip from the signed app
+        run: npx electron-builder --mac --prepackaged "dist-mac/mac/multibrowser.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multibrowser-mac
+          path: |
+            dist-mac/*.dmg
+            dist-mac/*.zip
+          if-no-files-found: error

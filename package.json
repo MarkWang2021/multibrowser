@@ -1,0 +1,9 @@
+{
+  "author": "",
+  "description": "Tabbed browser where every tab is a fully isolated browsing session (own cookies, logins and storage).",
+  "license": "MIT",
+  "main": "main.js",
+  "name": "multibrowser",
+  "private": true,
+  "version": "1.1.8"
+}
