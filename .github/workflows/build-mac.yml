@@ -15,7 +15,7 @@ jobs:
         run: npm install -D electron@43.8.12 electron-builder@26.15.3
       - name: Build unpacked app
         run: |
-          npx electron-builder --mac --dir
+          npx electron-builder --mac --dir --x64 --publish never
           echo "--- dist-mac layout ---"
           find dist-mac -maxdepth 3 | head -50
       - name: Ad-hoc sign the app
@@ -23,11 +23,13 @@ jobs:
           APP=$(find dist-mac -maxdepth 4 -name "*.app" -type d | head -1)
           echo "Signing: $APP"
           test -n "$APP"
+          file "$APP/Contents/MacOS/multibrowser"
+          lipo -archs "$APP/Contents/MacOS/multibrowser"
           codesign --force --deep --sign - "$APP"
           codesign --verify --verbose "$APP"
           echo "APP_PATH=$APP" >> "$GITHUB_ENV"
       - name: Package dmg and zip from the signed app
-        run: npx electron-builder --mac --prepackaged "$APP_PATH"
+        run: npx electron-builder --mac --prepackaged "$APP_PATH" --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: multibrowser-mac
