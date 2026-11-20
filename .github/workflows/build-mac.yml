@@ -14,13 +14,20 @@ jobs:
       - name: Install toolchain (Electron pinned for macOS 12 support)
         run: npm install -D electron@43.8.12 electron-builder@26.15.3
       - name: Build unpacked app
-        run: npx electron-builder --mac --dir
+        run: |
+          npx electron-builder --mac --dir
+          echo "--- dist-mac layout ---"
+          find dist-mac -maxdepth 3 | head -50
       - name: Ad-hoc sign the app
         run: |
-          codesign --force --deep --sign - "dist-mac/mac/multibrowser.app"
-          codesign --verify --verbose "dist-mac/mac/multibrowser.app"
+          APP=$(find dist-mac -maxdepth 4 -name "*.app" -type d | head -1)
+          echo "Signing: $APP"
+          test -n "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          echo "APP_PATH=$APP" >> "$GITHUB_ENV"
       - name: Package dmg and zip from the signed app
-        run: npx electron-builder --mac --prepackaged "dist-mac/mac/multibrowser.app"
+        run: npx electron-builder --mac --prepackaged "$APP_PATH"
       - uses: actions/upload-artifact@v4
         with:
           name: multibrowser-mac
