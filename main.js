@@ -794,6 +794,12 @@ function createWindow() {
 
   createTabbar();
 
+  // 重新建窗时先清空内存状态再从存档重建：macOS 关窗不退出程序，
+  // 点 Dock 图标会再次走 createWindow，若不清空，存档里的组会被
+  // 重复加进还活着的 groups 数组，组数翻倍（1.1.9 修复）。
+  groups = [];
+  activeGroupId = null;
+  activeTabId = null;
   closedGroups = loadSavedClosedGroups();
   const saved = loadSavedGroups();
   if (saved.length > 0) {
