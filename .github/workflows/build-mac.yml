@@ -18,11 +18,11 @@ jobs:
       - name: Build unpacked app
         run: |
           npx electron-builder --mac --dir --x64 --publish never
-          echo "--- dist-mac layout ---"
-          find dist-mac -maxdepth 3 | head -50
+          echo "--- dist layout ---"
+          find dist -maxdepth 3 | head -50
       - name: Ad-hoc sign the app
         run: |
-          APP=$(find dist-mac -maxdepth 4 -name "*.app" -type d | head -1)
+          APP=$(find dist -maxdepth 4 -name "*.app" -type d | head -1)
           echo "Signing: $APP"
           test -n "$APP"
           file "$APP/Contents/MacOS/multibrowser"
@@ -36,8 +36,8 @@ jobs:
         with:
           name: multibrowser-mac
           path: |
-            dist-mac/*.dmg
-            dist-mac/*.zip
+            dist/*.dmg
+            dist/*.zip
           if-no-files-found: error
       - name: Publish GitHub Release
         env:
@@ -46,8 +46,8 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-mac/*.dmg dist-mac/*.zip --clobber
+            gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
             gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" dist-mac/*.dmg dist-mac/*.zip --title "multibrowser $TAG" --notes-file release-notes.md
+            gh release create "$TAG" dist/*.dmg dist/*.zip --title "multibrowser $TAG" --notes-file release-notes.md
           fi

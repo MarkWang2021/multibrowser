@@ -16,12 +16,12 @@ jobs:
       - name: Install toolchain (same pins as macOS build)
         run: npm install -D electron@43.8.12 electron-builder@26.15.3
       - name: Build portable exe
-        run: npx electron-builder --win --x64 --publish never -c.directories.output=dist-win
+        run: npx electron-builder --win --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: multibrowser-win
           path: |
-            dist-win/*.exe
+            dist/*.exe
           if-no-files-found: error
       - name: Publish GitHub Release
         shell: bash
@@ -31,7 +31,7 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist-win/*.exe --clobber
+            gh release upload "$TAG" dist/*.exe --clobber
           else
-            gh release create "$TAG" dist-win/*.exe --title "multibrowser $TAG" --notes-file release-notes.md || gh release upload "$TAG" dist-win/*.exe --clobber
+            gh release create "$TAG" dist/*.exe --title "multibrowser $TAG" --notes-file release-notes.md || gh release upload "$TAG" dist/*.exe --clobber
           fi

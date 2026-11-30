@@ -20,7 +20,7 @@ files:
   - session-transfer.js
   - package.json
 directories:
-  output: dist-mac
+  output: dist
 mac:
   target:
     - target: dmg
