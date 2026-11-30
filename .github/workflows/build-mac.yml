@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   mac:
     runs-on: macos-latest
@@ -37,3 +39,15 @@ jobs:
             dist-mac/*.dmg
             dist-mac/*.zip
           if-no-files-found: error
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-mac/*.dmg dist-mac/*.zip --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist-mac/*.dmg dist-mac/*.zip --title "multibrowser $TAG" --notes-file release-notes.md
+          fi
