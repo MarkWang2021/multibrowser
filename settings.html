@@ -2,36 +2,43 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>代理设置</title>
+<title>设置</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; padding: 20px 24px; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; color: #212529; background: #ffffff; }
   h2 { margin: 0 0 16px; font-size: 18px; }
+  h3 { margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid #e9ecef; font-size: 15px; }
   .group { margin-bottom: 16px; }
   .group > label { display: block; font-weight: 600; margin-bottom: 6px; }
   .radio { display: block; margin: 6px 0; cursor: pointer; }
   .radio input { margin-right: 6px; }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
-  input[type="text"], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #ced4da; border-radius: 6px; font-size: 13px; outline: none; }
-  input[type="text"]:focus, select:focus, textarea:focus { border-color: #4dabf7; }
+  input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid #ced4da; border-radius: 6px; font-size: 13px; outline: none; }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus { border-color: #4dabf7; }
   input:disabled, select:disabled, textarea:disabled { background: #f1f3f5; color: #868e96; }
+  .field-label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .check { display: block; margin: 6px 0; cursor: pointer; }
+  .check input { margin-right: 6px; }
   textarea { height: 110px; resize: vertical; font-family: ui-monospace, Consolas, monospace; }
   .hint { color: #868e96; font-size: 12px; margin-top: 4px; line-height: 1.5; }
   .hint code { background: #f1f3f5; padding: 0 4px; border-radius: 3px; }
   #error { display: none; color: #fa5252; margin-bottom: 12px; }
+  #hibError { display: none; color: #fa5252; margin-bottom: 12px; }
+  #hibStatus { display: none; color: #2b8a3e; margin-bottom: 12px; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   button { padding: 8px 20px; border-radius: 6px; font-size: 14px; cursor: pointer; }
-  #save { background: #1971c2; color: #fff; border: none; }
-  #save:hover { background: #1864ab; }
+  #save, #hibSave { background: #1971c2; color: #fff; border: none; }
+  #save:hover, #hibSave:hover { background: #1864ab; }
   #cancel { background: #fff; color: #495057; border: 1px solid #ced4da; }
   #cancel:hover { background: #f8f9fa; }
 </style>
 </head>
 <body>
-  <h2>代理设置</h2>
+  <h2>设置</h2>
   <div id="error"></div>
 
+  <h3 style="margin-top: 0; padding-top: 0; border-top: none;">代理</h3>
   <div class="group">
     <label>代理模式</label>
     <label class="radio"><input type="radio" name="mode" value="direct"> 不使用代理（直连）</label>
@@ -66,6 +73,44 @@
   <div class="actions">
     <button id="cancel">取消</button>
     <button id="save">保存</button>
+  </div>
+
+  <h3>分级休眠</h3>
+  <div id="hibError"></div>
+  <div id="hibStatus"></div>
+
+  <div class="group">
+    <label class="check"><input type="checkbox" id="hibEnabled"> 启用分级休眠</label>
+    <div class="hint">
+      开启后，热备之外的组闲置超时会自动休眠：只销毁页面视图省内存，
+      标签记录与登录态都保留，点开该组时自动唤醒（页面会重新加载）。
+      关闭则所有组常驻，与旧版本行为一致。
+    </div>
+  </div>
+
+  <div id="hibOptions">
+    <div class="group">
+      <div class="row">
+        <div>
+          <span class="field-label">热备组数</span>
+          <input type="number" id="hibHotGroups" min="1" max="10" step="1">
+          <div class="hint">最近使用的这么多组保持存活（1–10）。</div>
+        </div>
+        <div>
+          <span class="field-label">闲置多少分钟后休眠</span>
+          <input type="number" id="hibIdleMinutes" min="1" max="120" step="1">
+          <div class="hint">热备之外的组闲置满这么久才睡（1–120）。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="group">
+      <label class="check"><input type="checkbox" id="hibPrewarm"> 悬停预热（鼠标移到组标志上提前唤醒）</label>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="hibSave">保存休眠设置</button>
   </div>
   <script src="settings.js"></script>
 </body>

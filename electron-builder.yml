@@ -16,6 +16,7 @@ files:
   - group-order.js
   - closed-groups.js
   - hibernation.js
+  - hibernation-settings.js
   - session-transfer.js
   - package.json
 directories:

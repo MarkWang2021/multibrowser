@@ -1,5 +1,5 @@
 'use strict';
-// 代理设置窗口逻辑：读配置、填表、保存。
+// 设置窗口逻辑：代理一节与分级休眠一节各自读配置、填表、保存。
 const errorEl = document.getElementById('error');
 const manualGroup = document.getElementById('manualGroup');
 const bypassGroup = document.getElementById('bypassGroup');
@@ -48,4 +48,53 @@ window.proxyApi.get().then((s) => {
   document.getElementById('port').value = (s && s.port) || '';
   document.getElementById('bypass').value = (s && s.bypass) || '';
   refreshDisabled();
+});
+
+/* ------------------------------------------------------------------ */
+/* 分级休眠一节：独立保存，总开关未勾选时其余三项置灰（仅 UI）      */
+/* ------------------------------------------------------------------ */
+const hibEnabledEl = document.getElementById('hibEnabled');
+const hibHotGroupsEl = document.getElementById('hibHotGroups');
+const hibIdleMinutesEl = document.getElementById('hibIdleMinutes');
+const hibPrewarmEl = document.getElementById('hibPrewarm');
+const hibErrorEl = document.getElementById('hibError');
+const hibStatusEl = document.getElementById('hibStatus');
+
+function refreshHibDisabled() {
+  const on = hibEnabledEl.checked;
+  for (const el of document.querySelectorAll('#hibOptions input')) el.disabled = !on;
+}
+
+function showHibError(msg) {
+  hibErrorEl.textContent = msg;
+  hibErrorEl.style.display = msg ? 'block' : 'none';
+}
+
+function showHibStatus(msg) {
+  hibStatusEl.textContent = msg;
+  hibStatusEl.style.display = msg ? 'block' : 'none';
+}
+
+hibEnabledEl.addEventListener('change', refreshHibDisabled);
+
+document.getElementById('hibSave').addEventListener('click', async () => {
+  showHibError('');
+  showHibStatus('');
+  const settings = {
+    enabled: hibEnabledEl.checked,
+    hotGroups: Number(hibHotGroupsEl.value),
+    idleMinutes: Number(hibIdleMinutesEl.value),
+    prewarm: hibPrewarmEl.checked,
+  };
+  const res = await window.hibernationApi.set(settings);
+  if (!res.ok) { showHibError(res.error || '保存失败'); return; }
+  showHibStatus('已保存，立即生效。');
+});
+
+window.hibernationApi.get().then((s) => {
+  hibEnabledEl.checked = !s || s.enabled !== false;
+  hibHotGroupsEl.value = s && s.hotGroups !== undefined ? s.hotGroups : 3;
+  hibIdleMinutesEl.value = s && s.idleMinutes !== undefined ? s.idleMinutes : 10;
+  hibPrewarmEl.checked = !s || s.prewarm !== false;
+  refreshHibDisabled();
 });

@@ -38,6 +38,11 @@ const { buildPageMenuItems, buildTabMenuItems, buildGroupMenuItems } = require('
 const { applyGroupOrder, sameOrder } = require('./group-order');
 const { toClosedEntry, archiveClosed, findClosed, removeClosed, renameClosed } = require('./closed-groups');
 const { planHibernation, CHECK_MS } = require('./hibernation');
+const {
+  defaultSettings: defaultHibernationSettings,
+  normalizeSettings: normalizeHibernationSettings,
+  validateSettings: validateHibernationSettings,
+} = require('./hibernation-settings');
 const { parseCookiesText, serializeExport, cookieToSetDetails } = require('./session-transfer');
 
 const MAX_GROUPS = 10;
@@ -53,6 +58,7 @@ const SEARCH_ENGINE = 'https://duckduckgo.com/?q='; // 改这里可换默认搜�
 
 const TABS_FILE = path.join(app.getPath('userData'), 'tabs.json');
 const PROXY_FILE = path.join(app.getPath('userData'), 'proxy-settings.json');
+const HIBERNATION_FILE = path.join(app.getPath('userData'), 'hibernation-settings.json');
 
 let mainWindow = null;
 let tabbarView = null;
@@ -66,6 +72,7 @@ let closedGroups = []; // 已关闭组名单（可恢复），条目结构见 cl
 let activeGroupId = null;
 let activeTabId = null;
 let currentProxy = defaultSettings();
+let currentHibernation = defaultHibernationSettings();
 
 /* ------------------------------------------------------------------ */
 /* 代理设置：存盘、对所有组会话生效                                    */
@@ -84,6 +91,25 @@ function loadProxySettings() {
 
 function saveProxySettings() {
   try { fs.writeFileSync(PROXY_FILE, JSON.stringify(currentProxy, null, 2)); } catch (_) {}
+}
+
+/* ------------------------------------------------------------------ */
+/* 分级休眠设置：存盘、策略与预热都读这一份（开关见设置窗口）         */
+/* ------------------------------------------------------------------ */
+function loadHibernationSettings() {
+  try {
+    const raw = fs.readFileSync(HIBERNATION_FILE, 'utf8');
+    const s = JSON.parse(raw);
+    if (s && typeof s === 'object') {
+      currentHibernation = normalizeHibernationSettings(s);
+      return;
+    }
+  } catch (_) { /* 无存档或损坏时用默认设置 */ }
+  currentHibernation = defaultHibernationSettings();
+}
+
+function saveHibernationSettings() {
+  try { fs.writeFileSync(HIBERNATION_FILE, JSON.stringify(currentHibernation, null, 2)); } catch (_) {}
 }
 
 function applyProxyToSession(sess) {
@@ -461,9 +487,11 @@ function wakeGroup(group, preferTabId) {
   layout();
 }
 
-// 每 CHECK_MS 跑一次：把策略判定点名的组睡掉。
+// 每 CHECK_MS 跑一次：把策略判定点名的组睡掉。统一读当前休眠
+// 设置：总开关关着就不睡任何组；热备数/闲置阈值走设置值。
 function runHibernationPolicy() {
   if (!mainWindow) return;
+  if (!currentHibernation.enabled) return;
   const metas = groups.map((g) => ({
     id: g.id,
     lastUsedAt: g.lastUsedAt || 0,
@@ -471,7 +499,10 @@ function runHibernationPolicy() {
     hibernated: !!g.hibernated,
   }));
   let changed = false;
-  for (const id of planHibernation(metas, Date.now())) {
+  for (const id of planHibernation(metas, Date.now(), {
+    hotGroups: currentHibernation.hotGroups,
+    idleMs: currentHibernation.idleMinutes * 60 * 1000,
+  })) {
     const g = findGroup(id);
     if (g) { hibernateGroup(g); changed = true; }
   }
@@ -916,12 +947,12 @@ function openSettingsWindow() {
   }
   settingsWindow = new BrowserWindow({
     width: 620,
-    height: 580,
+    height: 640,
     minWidth: 520,
     minHeight: 480,
     parent: mainWindow,
     modal: true,
-    title: '代理设置',
+    title: '设置',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -970,6 +1001,7 @@ function buildMenu() {
 
 function createWindow() {
   loadProxySettings();
+  loadHibernationSettings();
   buildMenu();
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -1071,6 +1103,8 @@ ipcMain.on('tabs:navigate', (_e, id, input) => navigateTab(id, input));
 ipcMain.on('tabs:prewarm-group', (_e, id) => {
   // 预热（1.2.0）：鼠标悬停组标志时后台唤醒该组，不切换激活、
   // 不改可见性；顺手刷新 lastUsedAt，让它在热备排序里靠前。
+  // 休眠总开关关着、或预热单独关着，都直接忽略。
+  if (!currentHibernation.enabled || !currentHibernation.prewarm) return;
   const g = findGroup(id);
   if (!g) return;
   touchGroup(g);
@@ -1135,6 +1169,28 @@ ipcMain.handle('proxy:set', (_e, s) => {
 });
 ipcMain.on('proxy:close', () => {
   if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
+});
+
+ipcMain.handle('hibernation:get', () => currentHibernation);
+ipcMain.handle('hibernation:set', (_e, s) => {
+  const error = validateHibernationSettings(s);
+  if (error) return { ok: false, error };
+  const wasEnabled = currentHibernation.enabled;
+  currentHibernation = normalizeHibernationSettings(s);
+  saveHibernationSettings();
+  // 改完立即生效：总开关由开变关，把已休眠的组全部唤醒；
+  // 仍开着时按新参数立刻跑一次策略检查（多睡的睡、该醒的靠
+  // 热备排序在下一次唤醒/预热时处理，这里只负责往睡里收）。
+  if (wasEnabled && !currentHibernation.enabled) {
+    let woke = false;
+    for (const g of groups) {
+      if (g.hibernated) { wakeGroup(g); woke = true; }
+    }
+    if (woke) pushState();
+  } else if (currentHibernation.enabled) {
+    runHibernationPolicy();
+  }
+  return { ok: true };
 });
 
 // 独立弹窗（window.open 放行的真实窗口）也要有右键菜单：它们与标签
