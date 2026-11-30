@@ -810,9 +810,22 @@ async function importGroupSession(group) {
   }
   const cookies = parseCookiesText(text);
   if (cookies.length === 0) {
+    // 选到的若是别的 JSON（比如代理节点配置），明确提示选错了文件，
+    // 别让用户对着通用报错猜。
+    let wrongJson = false;
+    const t = text.trim();
+    if (t.startsWith('{') || t.startsWith('[')) {
+      try {
+        const p = JSON.parse(t);
+        wrongJson = !!p && typeof p === 'object' && !Array.isArray(p)
+          && !(p.app === 'multibrowser' && p.kind === 'session-cookies');
+      } catch (_) { /* 不是合法 JSON，走通用提示 */ }
+    }
     await dialog.showMessageBox(mainWindow, {
       type: 'error', title: '导入失败',
-      message: '这个文件里没解析出任何 Cookie，请确认是本应用导出的 JSON 或 Netscape cookies.txt。',
+      message: wrongJson
+        ? '这个 JSON 不是本应用导出的登录状态文件，可能选错了文件。本应用导出的文件名以 multibrowser-cookies- 开头，内容里带有 multibrowser 标记。'
+        : '这个文件里没解析出任何 Cookie，请确认是本应用导出的 JSON 或 Netscape cookies.txt。',
       buttons: ['好'], noLink: true,
     });
     return;
@@ -940,19 +953,23 @@ function createTabbar() {
 /* ------------------------------------------------------------------ */
 /* 菜单与代理设置窗口                                                  */
 /* ------------------------------------------------------------------ */
-function openSettingsWindow() {
+function openSettingsWindow(section) {
+  const sec = section === 'hibernation' ? 'hibernation' : 'proxy';
+  const title = sec === 'hibernation' ? '休眠设置' : '代理设置';
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.setTitle(title);
+    settingsWindow.webContents.send('settings:section', sec);
     settingsWindow.focus();
     return;
   }
   settingsWindow = new BrowserWindow({
     width: 620,
-    height: 640,
+    height: sec === 'hibernation' ? 480 : 640,
     minWidth: 520,
-    minHeight: 480,
+    minHeight: 420,
     parent: mainWindow,
     modal: true,
-    title: '设置',
+    title,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -965,7 +982,7 @@ function openSettingsWindow() {
   settingsWindow.setMenu(null);
   // 设置窗口是表单页：右键只出编辑段（剪切/复制/粘贴），不带导航与检查。
   attachPageContextMenu(settingsWindow.webContents, null, { includeNav: false, includeInspect: false });
-  settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
+  settingsWindow.loadFile(path.join(__dirname, 'settings.html'), { query: { section: sec } });
 }
 
 function buildMenu() {
@@ -973,7 +990,8 @@ function buildMenu() {
     {
       label: '设置',
       submenu: [
-        { label: '代理设置...', accelerator: 'CmdOrCtrl+,', click: openSettingsWindow },
+        { label: '代理设置...', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow('proxy') },
+        { label: '休眠设置...', click: () => openSettingsWindow('hibernation') },
         { type: 'separator' },
         { role: 'quit', label: '退出' },
       ],

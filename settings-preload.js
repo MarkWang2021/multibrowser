@@ -12,3 +12,8 @@ contextBridge.exposeInMainWorld('hibernationApi', {
   get: () => ipcRenderer.invoke('hibernation:get'),
   set: (settings) => ipcRenderer.invoke('hibernation:set', settings),
 });
+
+// 窗口按菜单入口切换显示哪一节（代理设置 / 休眠设置）。
+contextBridge.exposeInMainWorld('settingsApi', {
+  onSection: (cb) => ipcRenderer.on('settings:section', (_e, s) => cb(s)),
+});

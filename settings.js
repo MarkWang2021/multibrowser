@@ -1,5 +1,21 @@
 'use strict';
-// 设置窗口逻辑：代理一节与分级休眠一节各自读配置、填表、保存。
+// 设置窗口逻辑：代理与分级休眠是两个独立菜单入口，窗口只显示
+// 被打开的那一节；窗口已开着时从另一菜单进来，主进程发
+// settings:section 切换显示。
+const secProxyEl = document.getElementById('secProxy');
+const secHibEl = document.getElementById('secHib');
+const pageTitleEl = document.getElementById('pageTitle');
+function applySection(s) {
+  const hib = s === 'hibernation';
+  secProxyEl.style.display = hib ? 'none' : '';
+  secHibEl.style.display = hib ? '' : 'none';
+  const t = hib ? '休眠设置' : '代理设置';
+  pageTitleEl.textContent = t;
+  document.title = t;
+}
+applySection(new URLSearchParams(location.search).get('section'));
+if (window.settingsApi) window.settingsApi.onSection(applySection);
+
 const errorEl = document.getElementById('error');
 const manualGroup = document.getElementById('manualGroup');
 const bypassGroup = document.getElementById('bypassGroup');
@@ -76,6 +92,8 @@ function showHibStatus(msg) {
 }
 
 hibEnabledEl.addEventListener('change', refreshHibDisabled);
+
+document.getElementById('hibCancel').addEventListener('click', () => window.proxyApi.close());
 
 document.getElementById('hibSave').addEventListener('click', async () => {
   showHibError('');

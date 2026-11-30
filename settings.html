@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>设置</title>
+<title>代理设置</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; padding: 20px 24px; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; color: #212529; background: #ffffff; }
@@ -30,15 +30,15 @@
   button { padding: 8px 20px; border-radius: 6px; font-size: 14px; cursor: pointer; }
   #save, #hibSave { background: #1971c2; color: #fff; border: none; }
   #save:hover, #hibSave:hover { background: #1864ab; }
-  #cancel { background: #fff; color: #495057; border: 1px solid #ced4da; }
-  #cancel:hover { background: #f8f9fa; }
+  #cancel, #hibCancel { background: #fff; color: #495057; border: 1px solid #ced4da; }
+  #cancel:hover, #hibCancel:hover { background: #f8f9fa; }
 </style>
 </head>
 <body>
-  <h2>设置</h2>
+  <h2 id="pageTitle">代理设置</h2>
+  <div id="secProxy">
   <div id="error"></div>
 
-  <h3 style="margin-top: 0; padding-top: 0; border-top: none;">代理</h3>
   <div class="group">
     <label>代理模式</label>
     <label class="radio"><input type="radio" name="mode" value="direct"> 不使用代理（直连）</label>
@@ -74,8 +74,9 @@
     <button id="cancel">取消</button>
     <button id="save">保存</button>
   </div>
+  </div>
 
-  <h3>分级休眠</h3>
+  <div id="secHib">
   <div id="hibError"></div>
   <div id="hibStatus"></div>
 
@@ -110,7 +111,9 @@
   </div>
 
   <div class="actions">
+    <button id="hibCancel">关闭</button>
     <button id="hibSave">保存休眠设置</button>
+  </div>
   </div>
   <script src="settings.js"></script>
 </body>
