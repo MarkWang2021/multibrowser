@@ -963,8 +963,10 @@ function backupGroupList() {
   return list;
 }
 
-// 采集一组：标签记录 + 分区 Cookie + localStorage。
-async function collectGroupBackup(ref) {
+// 采集一组：标签记录 + 按导出内容勾选采集 Cookie / localStorage
+// （1.3.2 起导出窗口可选内容，默认只导 Cookie；localStorage 逐站
+// 采集较慢，不勾就不采）。
+async function collectGroupBackup(ref, opts) {
   let name = '';
   let closed = false;
   let partition = '';
@@ -988,8 +990,13 @@ async function collectGroupBackup(ref) {
   const sess = session.fromPartition(partition);
   await applyProxyToSession(sess);
   let cookies = [];
-  try { cookies = await sess.cookies.get({}); } catch (_) { cookies = []; }
-  const ls = await collectLocalStorage(sess, originsForGroup({ tabs, cookies }));
+  if (opts.includeCookies) {
+    try { cookies = await sess.cookies.get({}); } catch (_) { cookies = []; }
+  }
+  let ls = { data: {}, skipped: 0 };
+  if (opts.includeLocalStorage) {
+    ls = await collectLocalStorage(sess, originsForGroup({ tabs, cookies }));
+  }
   return {
     data: { name, closed, tabs, cookies, localStorage: ls.data },
     stats: {
@@ -1001,11 +1008,15 @@ async function collectGroupBackup(ref) {
   };
 }
 
-async function doExportBackup(refs) {
+async function doExportBackup(refs, options) {
+  const opts = {
+    includeCookies: !options || options.cookies !== false,
+    includeLocalStorage: !!(options && options.localStorage),
+  };
   const parent = backupWindow && !backupWindow.isDestroyed() ? backupWindow : mainWindow;
   const picked = [];
   for (const ref of Array.isArray(refs) ? refs : []) {
-    const one = await collectGroupBackup(ref);
+    const one = await collectGroupBackup(ref, opts);
     if (one) picked.push(one);
   }
   if (picked.length === 0) {
@@ -1018,7 +1029,7 @@ async function doExportBackup(refs) {
     + String(now.getDate()).padStart(2, '0');
   const { canceled, filePath } = await dialog.showSaveDialog(parent, {
     title: '导出组备份',
-    message: '备份文件包含所选组的全部登录 Cookie 与 localStorage，等同登录凭证，请妥善保管、不要外传。',
+    message: '备份文件包含所选组的组名、标签与勾选的登录信息，等同登录凭证，请妥善保管、不要外传。',
     defaultPath: `multibrowser-backup-${ymd}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }],
   });
@@ -1028,12 +1039,19 @@ async function doExportBackup(refs) {
   } catch (_) {
     return { ok: false, error: '写入文件失败，请换个位置再试。' };
   }
-  const totalSkipped = picked.reduce((n, p) => n + p.stats.lsSkipped, 0);
+  const totalSkipped = opts.includeLocalStorage
+    ? picked.reduce((n, p) => n + p.stats.lsSkipped, 0)
+    : 0;
   await dialog.showMessageBox(parent, {
     type: 'info', title: '导出完成',
     message: `已导出 ${picked.length} 组备份。`,
     detail: picked
-      .map((p) => `「${p.stats.name}」：${p.stats.cookies} 条 Cookie，localStorage ${p.stats.lsOrigins} 个站点`)
+      .map((p) => {
+        const parts = [];
+        if (opts.includeCookies) parts.push(`${p.stats.cookies} 条 Cookie`);
+        if (opts.includeLocalStorage) parts.push(`localStorage ${p.stats.lsOrigins} 个站点`);
+        return `「${p.stats.name}」：${parts.join('，')}`;
+      })
       .join('\n')
       + (totalSkipped ? `\n另有 ${totalSkipped} 个站点的 localStorage 没读到（打不开或超时），已跳过。` : ''),
     buttons: ['好'], noLink: true,
@@ -1519,7 +1537,7 @@ ipcMain.handle('hibernation:set', (_e, s) => {
 });
 
 ipcMain.handle('backup:list', () => backupGroupList());
-ipcMain.handle('backup:export', (_e, refs) => doExportBackup(refs));
+ipcMain.handle('backup:export', (_e, refs, options) => doExportBackup(refs, options));
 ipcMain.on('backup:close', () => {
   if (backupWindow && !backupWindow.isDestroyed()) backupWindow.close();
 });

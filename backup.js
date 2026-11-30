@@ -8,6 +8,8 @@ const exportBtn = document.getElementById('doExport');
 const cancelBtn = document.getElementById('cancel');
 const selAllBtn = document.getElementById('selAll');
 const selNoneBtn = document.getElementById('selNone');
+const optCookies = document.getElementById('optCookies');
+const optLocalStorage = document.getElementById('optLocalStorage');
 
 function showStatus(msg, kind) {
   statusEl.textContent = msg || '';
@@ -39,17 +41,28 @@ function setBusy(busy) {
   cancelBtn.disabled = busy;
   selAllBtn.disabled = busy;
   selNoneBtn.disabled = busy;
+  optCookies.disabled = busy;
+  optLocalStorage.disabled = busy;
   for (const c of checkboxes()) c.disabled = busy;
 }
 
 exportBtn.addEventListener('click', async () => {
   const refs = checkboxes().filter((c) => c.checked).map((c) => c.dataset.ref);
   if (refs.length === 0) { showStatus('请至少选择一个组。', 'error'); return; }
-  showStatus('正在采集所选组并导出（localStorage 需要逐站打开，组多时会慢一些）…', 'info');
+  if (!optCookies.checked && !optLocalStorage.checked) {
+    showStatus('请至少勾选一项导出内容（Cookie 或 localStorage）。', 'error');
+    return;
+  }
+  showStatus(optLocalStorage.checked
+    ? '正在采集所选组并导出（localStorage 需要逐站打开，组多时会慢一些）…'
+    : '正在采集所选组并导出…', 'info');
   setBusy(true);
   let res;
   try {
-    res = await window.backupApi.exportSelected(refs);
+    res = await window.backupApi.exportSelected(refs, {
+      cookies: optCookies.checked,
+      localStorage: optLocalStorage.checked,
+    });
   } catch (e) {
     res = { ok: false, error: String((e && e.message) || e) };
   }

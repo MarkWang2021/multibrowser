@@ -25,6 +25,9 @@
   #status { display: none; margin-top: 12px; }
   #status.error { color: #fa5252; }
   #status.info { color: #2b8a3e; }
+  .content-opts { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+  .content-opts .opt-label { font-weight: 600; }
+  .content-opts label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   #doExport { background: #1971c2; color: #fff; border: none; }
   #doExport:hover { background: #1864ab; }
@@ -33,9 +36,16 @@
 <body>
   <h2>导出备份</h2>
   <div class="hint">
-    选择要备份的组。备份包含组名、标签、全部 Cookie 与 localStorage，
+    选择要备份的组。备份包含组名、标签，以及下面勾选的导出内容，
     打包成一个 JSON 文件；文件等同登录凭证，请妥善保管、不要外传。
   </div>
+
+  <div class="content-opts">
+    <span class="opt-label">导出内容</span>
+    <label><input type="checkbox" id="optCookies" checked> Cookie</label>
+    <label><input type="checkbox" id="optLocalStorage"> localStorage</label>
+  </div>
+  <div class="hint">默认只导 Cookie（多数网站的登录状态足够用）；localStorage 需逐站采集、较慢，需要时再勾。</div>
 
   <div class="toolbar">
     <button id="selAll">全选</button>

@@ -4,6 +4,6 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('backupApi', {
   list: () => ipcRenderer.invoke('backup:list'),
-  exportSelected: (refs) => ipcRenderer.invoke('backup:export', refs),
+  exportSelected: (refs, options) => ipcRenderer.invoke('backup:export', refs, options),
   close: () => ipcRenderer.send('backup:close'),
 });
