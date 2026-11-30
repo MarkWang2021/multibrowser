@@ -15,6 +15,8 @@ files:
   - context-menu.js
   - group-order.js
   - closed-groups.js
+  - hibernation.js
+  - session-transfer.js
   - package.json
 directories:
   output: dist-mac
@@ -29,3 +31,8 @@ mac:
   minimumSystemVersion: "12.0"
   category: public.app-category.productivity
   icon: build/icon.png
+win:
+  target:
+    - target: portable
+      arch: x64
+  icon: build/icon.ico

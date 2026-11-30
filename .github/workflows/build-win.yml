@@ -1,0 +1,37 @@
+name: build-win
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install toolchain (same pins as macOS build)
+        run: npm install -D electron@43.8.12 electron-builder@26.15.3
+      - name: Build portable exe
+        run: npx electron-builder --win --x64 --publish never -c.directories.output=dist-win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multibrowser-win
+          path: |
+            dist-win/*.exe
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-win/*.exe --clobber
+          else
+            gh release create "$TAG" dist-win/*.exe --title "multibrowser $TAG" --notes-file release-notes.md || gh release upload "$TAG" dist-win/*.exe --clobber
+          fi
