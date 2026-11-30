@@ -75,4 +75,12 @@ assert.strictEqual('expirationDate' in d2, false); // 会话 cookie 不带过期
 assert.strictEqual(cookieToSetDetails({ value: 'x', domain: 'a.com' }), null); // 无名不可用
 assert.strictEqual(cookieToSetDetails(null), null);
 
+// 6. host-only 与 __Host- 前缀：不带前导点的域名是主机专属 cookie，
+//    set 参数里不能带 domain（带了 __Host- 会被 Chromium 直接拒）。
+const d3 = cookieToSetDetails({ name: '__Host-hatch_one_tap', value: 'v', domain: 'muse.ai', path: '/', secure: true, httpOnly: true });
+assert.strictEqual(d3.url, 'https://muse.ai/');
+assert.strictEqual('domain' in d3, false);
+const d4 = cookieToSetDetails({ name: 'plain', value: 'v', domain: 'foo.com', path: '/', secure: false, httpOnly: false });
+assert.strictEqual('domain' in d4, false); // 普通 host-only 同理，不带 domain
+
 console.log('SESSION TRANSFER PASS');

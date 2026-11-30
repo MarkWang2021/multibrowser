@@ -121,11 +121,15 @@ function cookieToSetDetails(cookie) {
     url: (c.secure ? 'https://' : 'http://') + host + (c.path.startsWith('/') ? c.path : '/' + c.path),
     name: c.name,
     value: c.value,
-    domain: c.domain,
     path: c.path,
     secure: c.secure,
     httpOnly: c.httpOnly,
   };
+  // 只有带前导点的才是域名 cookie，写入时才带 domain；不带点的是
+  // 主机专属（host-only）cookie，带上 domain 会被当成域名 cookie，
+  // __Host- 前缀的更会被 Chromium 直接拒绝（muse.ai 的
+  // __Host-hatch_one_tap 导入失败实测就是这个原因）。
+  if (c.domain.startsWith('.')) details.domain = c.domain;
   if (typeof c.expirationDate === 'number') details.expirationDate = c.expirationDate;
   if (typeof c.sameSite === 'string' && c.sameSite) details.sameSite = c.sameSite;
   return details;
