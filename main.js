@@ -766,19 +766,42 @@ function renameGroup(id, name) {
 /*                                                                 */
 /* localStorage 没有 session 级 API，只能逐站点开一个隐藏窗口      */
 /* 读/写：窗口用该组分区 session、不显示、不碰组的标签视图，       */
-/* 所以休眠组也照常采集/写回，不会被唤醒。逐站点串行，单个站点     */
-/* 打不开/超时/读写失败只计数跳过，不中断整组。                     */
+/* 所以休眠组也照常采集/写回，不会被唤醒。单个站点打不开/超时/     */
+/* 读写失败只计数跳过，不中断整组。                                 */
+/*                                                                 */
+/* 速度（1.3.1）：早期版本逐站串行打开首页等整页加载完，站点多时   */
+/* 慢得离谱。现改为：只探 robots.txt（同 origin 的任意文档都能读   */
+/* 该站的 localStorage，没必要扛首页的重量）、等 dom-ready 就读    */
+/* （不等整页加载完）、5 个站点并发、单站硬超时 4 秒。              */
 /* ------------------------------------------------------------------ */
-const LS_LOAD_TIMEOUT_MS = 8000; // 逐站点打开的超时，到了就跳过该站
+const LS_LOAD_TIMEOUT_MS = 4000; // 逐站点打开的硬超时，到了就跳过该站
+const LS_CONCURRENCY = 5; // localStorage 采集/写回的并发站点数
 
-function loadWithTimeout(win, url, ms) {
+// 打开 url，等到 dom-ready（文档已建、localStorage 可读）就返回，
+// 不等整页加载完；loadURL 先报错时给 dom-ready 留一点宽限（跳转
+// 场景 loadURL 会先 reject、随后新导航照常 dom-ready）。
+function loadOriginLight(win, url, ms) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (ok) => { if (!settled) { settled = true; resolve(ok); } };
     const timer = setTimeout(() => finish(false), ms);
-    win.loadURL(url).then(() => { clearTimeout(timer); finish(true); })
-      .catch(() => { clearTimeout(timer); finish(false); });
+    win.webContents.once('dom-ready', () => { clearTimeout(timer); finish(true); });
+    win.loadURL(url).catch(() => { setTimeout(() => finish(false), 600); });
   });
+}
+
+// 小并发池：items 逐个喂给 worker，最多 limit 个同时跑。
+async function mapPool(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function run() {
+    while (next < items.length) {
+      const i = next; next += 1;
+      results[i] = await worker(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, run));
+  return results;
 }
 
 // 用隐藏窗口打开 origin 的首页并在页面上下文里跑 fn(webContents)。
@@ -794,7 +817,7 @@ async function withHiddenOriginPage(sess, origin, fn) {
     },
   });
   try {
-    const loaded = await loadWithTimeout(win, origin + '/', LS_LOAD_TIMEOUT_MS);
+    const loaded = await loadOriginLight(win, origin + '/robots.txt', LS_LOAD_TIMEOUT_MS);
     if (!loaded) return { ok: false };
     const value = await fn(win.webContents);
     return { ok: true, value };
@@ -811,7 +834,7 @@ async function withHiddenOriginPage(sess, origin, fn) {
 async function collectLocalStorage(sess, origins) {
   const data = {};
   let skipped = 0;
-  for (const origin of origins) {
+  const per = await mapPool(origins, LS_CONCURRENCY, async (origin) => {
     const r = await withHiddenOriginPage(sess, origin, async (wc) => {
       let actual = '';
       try { actual = new URL(wc.getURL()).origin; } catch (_) {}
@@ -819,15 +842,19 @@ async function collectLocalStorage(sess, origins) {
       const entries = await wc.executeJavaScript('Object.entries(localStorage)');
       return { origin: actual, entries };
     });
-    if (!r.ok || !r.value) { skipped += 1; continue; }
+    if (!r.ok || !r.value) return { failed: true };
     const obj = {};
     for (const pair of Array.isArray(r.value.entries) ? r.value.entries : []) {
       if (Array.isArray(pair) && typeof pair[0] === 'string') {
         obj[pair[0]] = typeof pair[1] === 'string' ? pair[1] : String(pair[1] == null ? '' : pair[1]);
       }
     }
-    if (Object.keys(obj).length > 0) {
-      data[r.value.origin] = { ...(data[r.value.origin] || {}), ...obj };
+    return { origin: r.value.origin, obj };
+  });
+  for (const item of per) {
+    if (!item || item.failed) { skipped += 1; continue; }
+    if (Object.keys(item.obj).length > 0) {
+      data[item.origin] = { ...(data[item.origin] || {}), ...item.obj };
     }
   }
   return { data, skipped };
@@ -840,8 +867,9 @@ async function collectLocalStorage(sess, origins) {
 async function writeLocalStorage(sess, lsMap) {
   let written = 0;
   let skipped = 0;
-  for (const [origin, entries] of Object.entries(lsMap || {})) {
-    if (!entries || typeof entries !== 'object' || Object.keys(entries).length === 0) continue;
+  const jobs = Object.entries(lsMap || {})
+    .filter(([, entries]) => entries && typeof entries === 'object' && Object.keys(entries).length > 0);
+  const per = await mapPool(jobs, LS_CONCURRENCY, async ([origin, entries]) => {
     const r = await withHiddenOriginPage(sess, origin, async (wc) => {
       let actual = '';
       try { actual = new URL(wc.getURL()).origin; } catch (_) {}
@@ -854,9 +882,9 @@ async function writeLocalStorage(sess, lsMap) {
       );
       return true;
     });
-    if (r.ok && r.value) written += 1;
-    else skipped += 1;
-  }
+    return !!(r.ok && r.value);
+  });
+  for (const okOne of per) { if (okOne) written += 1; else skipped += 1; }
   return { written, skipped };
 }
 
