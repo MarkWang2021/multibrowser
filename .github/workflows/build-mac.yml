@@ -9,8 +9,8 @@ jobs:
   mac:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Install toolchain (Electron pinned for macOS 12 support)
@@ -32,7 +32,7 @@ jobs:
           echo "APP_PATH=$APP" >> "$GITHUB_ENV"
       - name: Package dmg and zip from the signed app
         run: npx electron-builder --mac --prepackaged "$APP_PATH" --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: multibrowser-mac
           path: |

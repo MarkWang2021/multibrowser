@@ -9,15 +9,15 @@ jobs:
   win:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Install toolchain (same pins as macOS build)
         run: npm install -D electron@43.8.12 electron-builder@26.15.3
       - name: Build portable exe
         run: npx electron-builder --win --x64 --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: multibrowser-win
           path: |
