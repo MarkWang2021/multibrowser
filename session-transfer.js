@@ -135,4 +135,4 @@ function cookieToSetDetails(cookie) {
   return details;
 }
 
-module.exports = { parseCookiesText, serializeExport, cookieToSetDetails };
+module.exports = { parseCookiesText, serializeExport, cookieToSetDetails, normalizeCookie };

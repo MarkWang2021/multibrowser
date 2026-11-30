@@ -84,10 +84,13 @@ assert.strictEqual(items[1].enabled, false, '唯一标签时关闭其他应置�
 assert.strictEqual(items[2].enabled, false, '没有右侧标签时关闭右侧应置灰');
 checkHygiene(items, '标签菜单');
 
-// 10. 组菜单：新建标签 / 重命名 / 导入导出登录状态 / 关闭该组
+// 10. 组菜单：新建标签 / 重命名 / 关闭该组。1.3.0 起备份收进顶部
+// 「备份」菜单，组右键不再有登录状态导入/导出两项。
 items = buildGroupMenuItems({});
 assert.deepStrictEqual(actions(items),
-  ['new-tab-in-group', 'rename-group', '|', 'export-session', 'import-session', '|', 'close-group']);
+  ['new-tab-in-group', 'rename-group', '|', 'close-group']);
+assert.ok(!items.some((d) => d.action === 'export-session' || d.action === 'import-session'),
+  '组菜单不应再有登录状态导入/导出');
 checkHygiene(items, '组菜单');
 
 console.log('CONTEXT MENU PASS');

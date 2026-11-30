@@ -18,6 +18,10 @@ files:
   - hibernation.js
   - hibernation-settings.js
   - session-transfer.js
+  - group-backup.js
+  - backup.html
+  - backup.js
+  - backup-preload.js
   - package.json
 directories:
   output: dist

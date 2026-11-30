@@ -119,16 +119,14 @@ function buildTabMenuItems(info) {
   return items;
 }
 
-// 组标志右键菜单。1.2.0 起带登录状态导入/导出（只导 Cookie，
-// 纯逻辑见 session-transfer.js，主进程负责对话框与 session API）。
+// 组标志右键菜单。1.2.0 曾带按组的登录状态导入/导出，1.3.0 起
+// 备份统一收进顶部菜单「备份」（组备份：组名+标签+Cookie+
+// localStorage，见 group-backup.js），组右键不再放导入/导出。
 function buildGroupMenuItems(info) {
   const i = info || {};
   return [
     { kind: 'action', action: 'new-tab-in-group', label: '在本组新建标签', enabled: true },
     { kind: 'action', action: 'rename-group', label: '重命名该组…', enabled: true },
-    { kind: 'separator' },
-    { kind: 'action', action: 'export-session', label: '导出登录状态…', enabled: true },
-    { kind: 'action', action: 'import-session', label: '导入登录状态…', enabled: true },
     { kind: 'separator' },
     {
       kind: 'action', action: 'close-group', label: '关闭该组',

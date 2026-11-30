@@ -21,6 +21,10 @@
  *   - 分级休眠（1.2.0）：最近使用的 3 个组热备（视图全活），其余
  *     组闲置满 10 分钟销毁全部标签视图只留记录与分区数据，激活
  *     或鼠标悬停预热时重建；策略判定见 hibernation.js
+ *   - 组备份（1.3.0）：顶部菜单「备份」把整组（组名、标签、
+ *     Cookie、localStorage）导出到单个 JSON，也可从备份导入；
+ *     导入时同名组只并入登录信息，无同名则新建组。纯逻辑见
+ *     group-backup.js
  *
  * 架构：
  *   主窗口
@@ -43,7 +47,8 @@ const {
   normalizeSettings: normalizeHibernationSettings,
   validateSettings: validateHibernationSettings,
 } = require('./hibernation-settings');
-const { parseCookiesText, serializeExport, cookieToSetDetails } = require('./session-transfer');
+const { cookieToSetDetails } = require('./session-transfer');
+const { serializeBackup, parseBackup, planImport, originsForGroup } = require('./group-backup');
 
 const MAX_GROUPS = 10;
 const GROUP_MARKS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -731,8 +736,6 @@ function showGroupContextMenu(groupId) {
     'rename-group': () => {
       if (tabbarView) tabbarView.webContents.send('tabs:edit-group-name', groupId);
     },
-    'export-session': () => { exportGroupSession(group); },
-    'import-session': () => { importGroupSession(group); },
     'close-group': () => closeGroup(groupId),
   }, null);
 }
@@ -755,44 +758,291 @@ function renameGroup(id, name) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 登录状态导入/导出（1.2.0 新增）：按组导出/导入该组分区的全部     */
-/* Cookie。范围只含 Cookie，不含 localStorage/IndexedDB（见         */
-/* session-transfer.js 的说明）。导出文件等同登录凭证，对话框里会   */
-/* 明示妥善保管。session API 不依赖视图，休眠组也能直接导入、       */
-/* 不需要先唤醒；导入后只刷新该组已加载的标签。                     */
+/* 组备份（1.3.0 新增）：顶部菜单「备份」导出/导入整组——组名、    */
+/* 标签、全部 Cookie 与 localStorage 打包进单个 JSON（结构与纯     */
+/* 逻辑见 group-backup.js）。取代 1.2.0 的按组「登录状态导入/      */
+/* 导出」（只导 Cookie、挂在组右键上）。备份文件等同登录凭证，     */
+/* 对话框里会明示妥善保管。                                        */
+/*                                                                 */
+/* localStorage 没有 session 级 API，只能逐站点开一个隐藏窗口      */
+/* 读/写：窗口用该组分区 session、不显示、不碰组的标签视图，       */
+/* 所以休眠组也照常采集/写回，不会被唤醒。逐站点串行，单个站点     */
+/* 打不开/超时/读写失败只计数跳过，不中断整组。                     */
 /* ------------------------------------------------------------------ */
-async function exportGroupSession(group) {
-  if (!group || !mainWindow) return;
-  const sess = session.fromPartition(group.partition);
-  let cookies = [];
-  try { cookies = await sess.cookies.get({}); } catch (_) { cookies = []; }
-  const data = serializeExport({ exportedAt: Date.now(), groupName: group.name || '' }, cookies);
-  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-    title: `导出组「${group.name || '未命名组'}」的登录状态`,
-    message: '导出文件包含该组的全部登录 Cookie，等同登录凭证，请妥善保管、不要外传。',
-    defaultPath: `multibrowser-cookies-group${groups.indexOf(group) + 1}.json`,
-    filters: [{ name: 'JSON', extensions: ['json'] }],
+const LS_LOAD_TIMEOUT_MS = 8000; // 逐站点打开的超时，到了就跳过该站
+
+function loadWithTimeout(win, url, ms) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => { if (!settled) { settled = true; resolve(ok); } };
+    const timer = setTimeout(() => finish(false), ms);
+    win.loadURL(url).then(() => { clearTimeout(timer); finish(true); })
+      .catch(() => { clearTimeout(timer); finish(false); });
   });
-  if (canceled || !filePath) return;
+}
+
+// 用隐藏窗口打开 origin 的首页并在页面上下文里跑 fn(webContents)。
+// 成功返回 { ok: true, value }，打开失败/超时/fn 抛错返回 { ok: false }。
+async function withHiddenOriginPage(sess, origin, fn) {
+  const win = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      session: sess,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
   try {
-    await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
+    const loaded = await loadWithTimeout(win, origin + '/', LS_LOAD_TIMEOUT_MS);
+    if (!loaded) return { ok: false };
+    const value = await fn(win.webContents);
+    return { ok: true, value };
   } catch (_) {
-    await dialog.showMessageBox(mainWindow, {
-      type: 'error', title: '导出失败',
-      message: '写入文件失败，请换个位置再试。',
-      buttons: ['好'], noLink: true,
-    });
+    return { ok: false };
+  } finally {
+    try { win.destroy(); } catch (_) {}
   }
 }
 
-async function importGroupSession(group) {
-  if (!group || !mainWindow) return;
+// 采集一个分区的 localStorage：逐站点读 Object.entries，非空才记。
+// 跳转后落点可能已不是目标站点：按实际落点 origin 记账，免得把
+// 别站的数据记到这个站点名下。返回 { data, skipped }。
+async function collectLocalStorage(sess, origins) {
+  const data = {};
+  let skipped = 0;
+  for (const origin of origins) {
+    const r = await withHiddenOriginPage(sess, origin, async (wc) => {
+      let actual = '';
+      try { actual = new URL(wc.getURL()).origin; } catch (_) {}
+      if (!actual || actual === 'null') return null;
+      const entries = await wc.executeJavaScript('Object.entries(localStorage)');
+      return { origin: actual, entries };
+    });
+    if (!r.ok || !r.value) { skipped += 1; continue; }
+    const obj = {};
+    for (const pair of Array.isArray(r.value.entries) ? r.value.entries : []) {
+      if (Array.isArray(pair) && typeof pair[0] === 'string') {
+        obj[pair[0]] = typeof pair[1] === 'string' ? pair[1] : String(pair[1] == null ? '' : pair[1]);
+      }
+    }
+    if (Object.keys(obj).length > 0) {
+      data[r.value.origin] = { ...(data[r.value.origin] || {}), ...obj };
+    }
+  }
+  return { data, skipped };
+}
+
+// 把 localStorage 写回一个分区：逐站点打开后 setItem。写回必须
+// 落点就是目标站点，跳去了别站就跳过，免得把数据写错地方。
+// 数据用双重 JSON.stringify 包成字符串字面量注入，不拼键名。
+// 返回 { written, skipped }（按站点计）。
+async function writeLocalStorage(sess, lsMap) {
+  let written = 0;
+  let skipped = 0;
+  for (const [origin, entries] of Object.entries(lsMap || {})) {
+    if (!entries || typeof entries !== 'object' || Object.keys(entries).length === 0) continue;
+    const r = await withHiddenOriginPage(sess, origin, async (wc) => {
+      let actual = '';
+      try { actual = new URL(wc.getURL()).origin; } catch (_) {}
+      if (actual !== origin) return false;
+      const literal = JSON.stringify(JSON.stringify(entries));
+      await wc.executeJavaScript(
+        '(() => { const d = JSON.parse(' + literal + ');'
+        + ' for (const k of Object.keys(d)) { try { localStorage.setItem(k, d[k]); } catch (_) {} }'
+        + ' return true; })()'
+      );
+      return true;
+    });
+    if (r.ok && r.value) written += 1;
+    else skipped += 1;
+  }
+  return { written, skipped };
+}
+
+// 把 Cookie 数组写进一个分区的 session（备份导入共用）。
+async function writeCookies(sess, cookies) {
+  let ok = 0;
+  let failed = 0;
+  for (const c of cookies || []) {
+    const details = cookieToSetDetails(c);
+    if (!details) { failed += 1; continue; }
+    try { await sess.cookies.set(details); ok += 1; } catch (_) { failed += 1; }
+  }
+  return { ok, failed };
+}
+
+// 把一份备份组的登录信息（Cookie + localStorage）写进指定分区，
+// 返回给结果框用的一句汇总。并入现有组与新建组共用这一条路径。
+async function mergeBackupIntoPartition(partition, bg) {
+  const sess = session.fromPartition(partition);
+  await applyProxyToSession(sess);
+  const ck = await writeCookies(sess, bg.cookies);
+  const ls = await writeLocalStorage(sess, bg.localStorage);
+  const parts = [`${ck.ok} 条 Cookie`];
+  if (ck.failed) parts.push(`${ck.failed} 条 Cookie 写入失败`);
+  parts.push(`localStorage ${ls.written} 个站点`);
+  if (ls.skipped) parts.push(`${ls.skipped} 个站点没写成`);
+  return parts.join('，');
+}
+
+/* ---------------- 导出：选择窗口 + 逐组采集 ---------------------- */
+let backupWindow = null;
+
+function openBackupExportWindow() {
+  if (backupWindow && !backupWindow.isDestroyed()) {
+    backupWindow.focus();
+    return;
+  }
+  backupWindow = new BrowserWindow({
+    width: 520,
+    height: 560,
+    minWidth: 420,
+    minHeight: 360,
+    parent: mainWindow,
+    modal: true,
+    title: '导出备份',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition: 'persist:settings',
+      preload: path.join(__dirname, 'backup-preload.js'),
+    },
+  });
+  backupWindow.on('closed', () => { backupWindow = null; });
+  backupWindow.setMenu(null);
+  // 选择窗口是表单页：右键只出编辑段，与设置窗口同口径。
+  attachPageContextMenu(backupWindow.webContents, null, { includeNav: false, includeInspect: false });
+  backupWindow.loadFile(path.join(__dirname, 'backup.html'));
+}
+
+// 选择窗口的组清单：活着的组在前、已关闭名单在后。ref 是主进程
+// 内部引用（live:<组id> / closed:<名单条目id>），渲染进程原样带回。
+function backupGroupList() {
+  const list = [];
+  for (const g of groups) {
+    list.push({
+      ref: 'live:' + g.id,
+      name: g.name || '',
+      closed: false,
+      tabCount: g.tabs.filter((t) => t.url && t.url.length > 0).length,
+    });
+  }
+  for (const e of closedGroups) {
+    list.push({ ref: 'closed:' + e.id, name: e.name || '', closed: true, tabCount: e.tabs.length });
+  }
+  return list;
+}
+
+// 采集一组：标签记录 + 分区 Cookie + localStorage。
+async function collectGroupBackup(ref) {
+  let name = '';
+  let closed = false;
+  let partition = '';
+  let tabs = [];
+  if (typeof ref === 'string' && ref.startsWith('live:')) {
+    const g = findGroup(ref.slice(5));
+    if (!g) return null;
+    name = g.name || '';
+    partition = g.partition;
+    tabs = g.tabs.map((t) => ({ title: t.title || '', url: t.url || '' }));
+  } else if (typeof ref === 'string' && ref.startsWith('closed:')) {
+    const e = findClosed(closedGroups, ref.slice(7));
+    if (!e) return null;
+    name = e.name || '';
+    closed = true;
+    partition = e.partition;
+    tabs = e.tabs.map((t) => ({ title: t.title || '', url: t.url || '' }));
+  } else {
+    return null;
+  }
+  const sess = session.fromPartition(partition);
+  await applyProxyToSession(sess);
+  let cookies = [];
+  try { cookies = await sess.cookies.get({}); } catch (_) { cookies = []; }
+  const ls = await collectLocalStorage(sess, originsForGroup({ tabs, cookies }));
+  return {
+    data: { name, closed, tabs, cookies, localStorage: ls.data },
+    stats: {
+      name: name || '未命名组',
+      cookies: cookies.length,
+      lsOrigins: Object.keys(ls.data).length,
+      lsSkipped: ls.skipped,
+    },
+  };
+}
+
+async function doExportBackup(refs) {
+  const parent = backupWindow && !backupWindow.isDestroyed() ? backupWindow : mainWindow;
+  const picked = [];
+  for (const ref of Array.isArray(refs) ? refs : []) {
+    const one = await collectGroupBackup(ref);
+    if (one) picked.push(one);
+  }
+  if (picked.length === 0) {
+    return { ok: false, error: '所选组都已不存在，请关掉窗口重新打开再试。' };
+  }
+  const backup = serializeBackup(picked.map((p) => p.data), Date.now());
+  const now = new Date();
+  const ymd = String(now.getFullYear())
+    + String(now.getMonth() + 1).padStart(2, '0')
+    + String(now.getDate()).padStart(2, '0');
+  const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+    title: '导出组备份',
+    message: '备份文件包含所选组的全部登录 Cookie 与 localStorage，等同登录凭证，请妥善保管、不要外传。',
+    defaultPath: `multibrowser-backup-${ymd}.json`,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  try {
+    await fs.promises.writeFile(filePath, JSON.stringify(backup, null, 2), 'utf8');
+  } catch (_) {
+    return { ok: false, error: '写入文件失败，请换个位置再试。' };
+  }
+  const totalSkipped = picked.reduce((n, p) => n + p.stats.lsSkipped, 0);
+  await dialog.showMessageBox(parent, {
+    type: 'info', title: '导出完成',
+    message: `已导出 ${picked.length} 组备份。`,
+    detail: picked
+      .map((p) => `「${p.stats.name}」：${p.stats.cookies} 条 Cookie，localStorage ${p.stats.lsOrigins} 个站点`)
+      .join('\n')
+      + (totalSkipped ? `\n另有 ${totalSkipped} 个站点的 localStorage 没读到（打不开或超时），已跳过。` : ''),
+    buttons: ['好'], noLink: true,
+  });
+  return { ok: true };
+}
+
+/* ---------------- 导入：同名并入、无同名新建 ---------------------- */
+// 新建组导入：先写登录信息再建标签——页面第一次加载就带着登录
+// 态，不会先被站点当未登录跳去登录页。只把本组在组内的激活标签
+// 设为第一个，不抢用户当前正在看的组。
+async function createGroupFromBackup(bg) {
+  const group = {
+    id: crypto.randomUUID(),
+    partition: 'persist:group-' + crypto.randomUUID(),
+    name: normalizeGroupName(bg.name),
+    lastUsedAt: Date.now(),
+    hibernated: false,
+    activeTabId: null,
+    tabs: [],
+  };
+  groups.push(group);
+  const summary = await mergeBackupIntoPartition(group.partition, bg);
+  const tabs = bg.tabs.length > 0 ? bg.tabs : [{ title: '', url: NEW_TAB_URL }];
+  for (const t of tabs) createTabInGroup(group, t.url);
+  group.activeTabId = group.tabs[0] ? group.tabs[0].id : null;
+  return summary;
+}
+
+async function importBackup() {
+  if (!mainWindow) return;
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-    title: `导入登录状态到组「${group.name || '未命名组'}」`,
-    message: '支持本应用导出的 JSON，或 Netscape 格式的 cookies.txt；导入的 Cookie 写入该组，同名覆盖。',
+    title: '导入组备份',
+    message: '选择本应用导出的组备份 JSON。同名组只并入 Cookie 与 localStorage（不动组名与现有标签），没有同名组时按备份新建组。',
     properties: ['openFile'],
     filters: [
-      { name: 'Cookie 文件', extensions: ['json', 'txt'] },
+      { name: '备份文件', extensions: ['json'] },
       { name: '全部文件', extensions: ['*'] },
     ],
   });
@@ -808,44 +1058,65 @@ async function importGroupSession(group) {
     });
     return;
   }
-  const cookies = parseCookiesText(text);
-  if (cookies.length === 0) {
-    // 选到的若是别的 JSON（比如代理节点配置），明确提示选错了文件，
-    // 别让用户对着通用报错猜。
-    let wrongJson = false;
-    const t = text.trim();
-    if (t.startsWith('{') || t.startsWith('[')) {
-      try {
-        const p = JSON.parse(t);
-        wrongJson = !!p && typeof p === 'object' && !Array.isArray(p)
-          && !(p.app === 'multibrowser' && p.kind === 'session-cookies');
-      } catch (_) { /* 不是合法 JSON，走通用提示 */ }
-    }
+  const parsed = parseBackup(text);
+  if (parsed.error) {
     await dialog.showMessageBox(mainWindow, {
       type: 'error', title: '导入失败',
-      message: wrongJson
-        ? '这个 JSON 不是本应用导出的登录状态文件，可能选错了文件。本应用导出的文件名以 multibrowser-cookies- 开头，内容里带有 multibrowser 标记。'
-        : '这个文件里没解析出任何 Cookie，请确认是本应用导出的 JSON 或 Netscape cookies.txt。',
+      message: parsed.error,
       buttons: ['好'], noLink: true,
     });
     return;
   }
-  const sess = session.fromPartition(group.partition);
-  let ok = 0;
+  if (parsed.groups.length === 0) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'info', title: '导入完成',
+      message: '这份备份里没有任何组。',
+      buttons: ['好'], noLink: true,
+    });
+    return;
+  }
+  const lines = [];
+  let created = 0;
+  let merged = 0;
   let failed = 0;
-  for (const c of cookies) {
-    const details = cookieToSetDetails(c);
-    if (!details) { failed += 1; continue; }
-    try { await sess.cookies.set(details); ok += 1; } catch (_) { failed += 1; }
+  for (const raw of parsed.groups) {
+    // 匹配与建组都用归一化后的组名（活组名入库时已归一化）；
+    // 每组现查现定：前面刚新建的同名组，后面同名备份会并入它。
+    const bg = { ...raw, name: normalizeGroupName(raw.name) || raw.name };
+    const plan = planImport([bg],
+      groups.map((g) => g.name || ''),
+      closedGroups.map((e) => e.name || ''))[0];
+    try {
+      if (plan.action === 'merge-live') {
+        const g = groups.find((x) => (x.name || '') === bg.name);
+        const summary = await mergeBackupIntoPartition(g.partition, bg);
+        // 刷新该组已加载的标签让新登录态生效；休眠组没有活页面，不唤醒。
+        for (const t of g.tabs) {
+          if (t.webContents && t.loaded) t.webContents.reload();
+        }
+        merged += 1;
+        lines.push(`「${bg.name}」：已并入现有组（${summary}）`);
+      } else if (plan.action === 'merge-closed') {
+        const e = closedGroups.find((x) => (x.name || '') === bg.name);
+        const summary = await mergeBackupIntoPartition(e.partition, bg);
+        merged += 1;
+        lines.push(`「${bg.name}」：已并入已关闭的组（${summary}），组保持关闭`);
+      } else {
+        if (groups.length >= MAX_GROUPS) throw new Error(`组数已达上限（${MAX_GROUPS}）`);
+        const summary = await createGroupFromBackup(bg);
+        created += 1;
+        lines.push(`「${bg.name}」：已新建组（${summary}）`);
+      }
+    } catch (err) {
+      failed += 1;
+      lines.push(`「${bg.name}」：失败（${(err && err.message) || '未知错误'}）`);
+    }
   }
-  // 刷新该组已加载的标签让新登录态生效；休眠组没有活页面，不唤醒。
-  for (const t of group.tabs) {
-    if (t.webContents && t.loaded) t.webContents.reload();
-  }
+  pushState();
   await dialog.showMessageBox(mainWindow, {
-    type: 'info', title: '导入完成',
-    message: `已导入 ${ok} 条 Cookie${failed ? `，${failed} 条写入失败被跳过` : ''}。`,
-    detail: '该组已打开的页面已刷新。个别站点还会校验本地存储（本功能只导 Cookie），若仍提示未登录，请在该组里重新登录一次。',
+    type: failed ? 'warning' : 'info', title: '导入完成',
+    message: `导入完成：新建 ${created} 组，并入 ${merged} 组${failed ? `，失败 ${failed} 组` : ''}。`,
+    detail: lines.join('\n'),
     buttons: ['好'], noLink: true,
   });
 }
@@ -994,6 +1265,14 @@ function buildMenu() {
         { label: '休眠设置...', click: () => openSettingsWindow('hibernation') },
         { type: 'separator' },
         { role: 'quit', label: '退出' },
+      ],
+    },
+    {
+      // 组备份（1.3.0）：整组导出/导入收在这里，不再挂组右键。
+      label: '备份',
+      submenu: [
+        { label: '导出备份...', click: () => openBackupExportWindow() },
+        { label: '导入备份...', click: () => { importBackup(); } },
       ],
     },
     {
@@ -1209,6 +1488,12 @@ ipcMain.handle('hibernation:set', (_e, s) => {
     runHibernationPolicy();
   }
   return { ok: true };
+});
+
+ipcMain.handle('backup:list', () => backupGroupList());
+ipcMain.handle('backup:export', (_e, refs) => doExportBackup(refs));
+ipcMain.on('backup:close', () => {
+  if (backupWindow && !backupWindow.isDestroyed()) backupWindow.close();
 });
 
 // 独立弹窗（window.open 放行的真实窗口）也要有右键菜单：它们与标签
