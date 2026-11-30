@@ -18,6 +18,9 @@
  *     「已关闭的组」名单，分区数据（登录态）原样保留，之后可
  *     重新打开、改名或彻底删除；只有彻底删除才清除分区数据
  *   - 逐个关标签把组关空也进名单（带最后一个标签，1.1.8）
+ *   - 分级休眠（1.2.0）：最近使用的 3 个组热备（视图全活），其余
+ *     组闲置满 10 分钟销毁全部标签视图只留记录与分区数据，激活
+ *     或鼠标悬停预热时重建；策略判定见 hibernation.js
  *
  * 架构：
  *   主窗口
@@ -34,6 +37,8 @@ const { createWindowOpenHandler } = require('./popup-handler');
 const { buildPageMenuItems, buildTabMenuItems, buildGroupMenuItems } = require('./context-menu');
 const { applyGroupOrder, sameOrder } = require('./group-order');
 const { toClosedEntry, archiveClosed, findClosed, removeClosed, renameClosed } = require('./closed-groups');
+const { planHibernation, CHECK_MS } = require('./hibernation');
+const { parseCookiesText, serializeExport, cookieToSetDetails } = require('./session-transfer');
 
 const MAX_GROUPS = 10;
 const GROUP_MARKS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -53,7 +58,9 @@ let mainWindow = null;
 let tabbarView = null;
 let panelExtraHeight = 0; // 「已关闭的组」面板打开时标签栏的额外高度（渲染进程上报）
 let settingsWindow = null;
-// groups: [{ id, partition, activeTabId, tabs: [{ id, title, url, loading, canGoBack, canGoForward, view, webContents }] }]
+// groups: [{ id, partition, name, lastUsedAt, hibernated, activeTabId,
+//            tabs: [{ id, title, url, loading, canGoBack, canGoForward, loaded, view, webContents }] }]
+// 休眠组的标签 view/webContents 为 null（记录与分区数据保留），唤醒时重建。
 let groups = [];
 let closedGroups = []; // 已关闭组名单（可恢复），条目结构见 closed-groups.js
 let activeGroupId = null;
@@ -85,7 +92,10 @@ function applyProxyToSession(sess) {
 
 function applyProxyToAllTabs() {
   for (const g of groups) {
-    for (const t of g.tabs) applyProxyToSession(t.webContents.session);
+    for (const t of g.tabs) {
+      // 休眠中的标签没有视图可套：唤醒加载时走 loadTab 的代理路径。
+      if (t.webContents) applyProxyToSession(t.webContents.session);
+    }
   }
 }
 
@@ -150,6 +160,11 @@ function flatTabs() {
     for (const t of g.tabs) out.push({ group: g, tab: t });
   }
   return out;
+}
+
+// 记一笔「最近使用」：分级休眠按 lastUsedAt 排热备顺序（hibernation.js）。
+function touchGroup(group) {
+  if (group) group.lastUsedAt = Date.now();
 }
 
 function groupMark(group) {
@@ -261,7 +276,7 @@ function layout() {
   const th = TABBAR_HEIGHT + panelExtraHeight;
   if (tabbarView) tabbarView.setBounds({ x: 0, y: 0, width: w, height: th });
   for (const { tab } of flatTabs()) {
-    tab.view.setBounds({ x: 0, y: TABBAR_HEIGHT + panelExtraHeight, width: w, height: Math.max(0, h - th) });
+    if (tab.view) tab.view.setBounds({ x: 0, y: TABBAR_HEIGHT + panelExtraHeight, width: w, height: Math.max(0, h - th) });
   }
 }
 
@@ -282,6 +297,7 @@ function publicState() {
       label: groupMark(g),
       color: groupColor(g),
       name: g.name || '',
+      hibernated: !!g.hibernated,
       activeTabId: g.activeTabId,
       tabs: g.tabs.map((t) => ({
         id: t.id,
@@ -309,6 +325,7 @@ function canGoForward(wc) {
 
 function updateTabFromWebContents(tab) {
   const wc = tab.webContents;
+  if (!wc) return; // 休眠中的标签没有 webContents 可读
   tab.url = wc.getURL() || tab.url;
   tab.title = wc.getTitle() || tab.title;
   tab.canGoBack = canGoBack(wc);
@@ -321,6 +338,29 @@ function updateTabFromWebContents(tab) {
 function createTabInGroup(group, url, existingId) {
   const taken = flatTabs().some(({ tab }) => tab.id === existingId);
   const id = existingId && !taken ? existingId : crypto.randomUUID();
+  const tab = {
+    id, title: '新标签页', url: url || NEW_TAB_URL, loading: false,
+    canGoBack: false, canGoForward: false, loaded: false, view: null, webContents: null,
+  };
+  group.tabs.push(tab);
+  buildTabView(group, tab, { load: true });
+  return tab;
+}
+
+// 加载一个标签的页面：先套用代理、再生效后再加载，避免首个请求
+// 抢在代理生效前发出（建标签、唤醒补加载都走这一条路径）。
+function loadTab(tab) {
+  if (!tab.webContents) return;
+  tab.loaded = true;
+  const wc = tab.webContents;
+  applyProxyToSession(wc.session).then(() => wc.loadURL(tab.url).catch(() => {}));
+}
+
+// 给一个标签建视图并挂好全部事件。新建标签与休眠组唤醒重建共用。
+// opts.load 为 false 时只建视图不加载页面：唤醒一组时只立即加载
+// 该组的激活标签，其余标签等首次被激活时由 activateTab 补加载。
+function buildTabView(group, tab, opts) {
+  const load = !opts || opts.load !== false;
   // 关键：同组标签共享同一个持久化分区，组间分区不同、互不共享。
   const wrapped = createView({
     contextIsolation: true,
@@ -329,15 +369,13 @@ function createTabInGroup(group, url, existingId) {
     partition: group.partition,
   });
   const wc = wrapped.webContents;
-  const tab = {
-    id, title: '新标签页', url: url || NEW_TAB_URL, loading: false,
-    canGoBack: false, canGoForward: false, view: wrapped, webContents: wc,
-  };
+  tab.view = wrapped;
+  tab.webContents = wc;
 
   wc.on('page-title-updated', () => { updateTabFromWebContents(tab); pushState(); });
   wc.on('did-start-loading', () => { tab.loading = true; pushState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; updateTabFromWebContents(tab); pushState(); });
-  wc.on('did-navigate', () => { updateTabFromWebContents(tab); pushState(); });
+  wc.on('did-navigate', () => { touchGroup(group); updateTabFromWebContents(tab); pushState(); });
   wc.on('did-navigate-in-page', () => { updateTabFromWebContents(tab); pushState(); });
   wc.on('did-fail-load', (_e, code, _desc, validatedURL) => {
     // -3 是用户主动中止（地址栏输入、切换等），不算失败
@@ -361,10 +399,9 @@ function createTabInGroup(group, url, existingId) {
   });
 
   addViewToWindow(wrapped);
-  group.tabs.push(tab);
-  // 先套用代理、再生效后再加载页面，避免首个请求抢在代理生效前发出。
-  applyProxyToSession(wc.session).then(() => wc.loadURL(tab.url).catch(() => {}));
-  return tab;
+  // 只有当前激活标签可见，其余先藏好（activateTab 会再统一校正）。
+  wrapped.setVisible(tab.id === activeTabId);
+  if (load) loadTab(tab);
 }
 
 function createGroup() {
@@ -373,6 +410,8 @@ function createGroup() {
     id: crypto.randomUUID(),
     partition: 'persist:group-' + crypto.randomUUID(),
     name: '',
+    lastUsedAt: Date.now(),
+    hibernated: false,
     activeTabId: null,
     tabs: [],
   };
@@ -382,13 +421,78 @@ function createGroup() {
   return group;
 }
 
+/* ------------------------------------------------------------------ */
+/* 分级休眠的执行侧（1.2.0 新增）：策略判定在 hibernation.js，这里   */
+/* 只负责销毁/重建视图。休眠只拆视图，标签记录 {id,url,title} 与     */
+/* 分区数据（登录态）一律保留，绝不碰 partition/session 数据。      */
+/* ------------------------------------------------------------------ */
+// 销毁一个标签的视图（休眠与关标签/关组共用）。
+function destroyTabView(tab) {
+  if (tab.view) {
+    removeViewFromWindow(tab.view);
+    tab.view.destroy();
+  }
+  tab.view = null;
+  tab.webContents = null;
+  tab.loading = false;
+  tab.loaded = false;
+}
+
+function hibernateGroup(group) {
+  if (group.hibernated) return;
+  for (const t of group.tabs) destroyTabView(t);
+  group.hibernated = true;
+}
+
+// 唤醒休眠组：组内每个标签都重建视图，但只立即加载 preferTabId
+// 指定的标签（缺省为该组的激活标签），其余标签等首次被激活时
+// 再由 activateTab 补加载，省掉整组一起重载的开销。
+function wakeGroup(group, preferTabId) {
+  if (!group.hibernated) return;
+  group.hibernated = false;
+  touchGroup(group);
+  for (const t of group.tabs) {
+    if (!t.view) buildTabView(group, t, { load: false });
+  }
+  const target = group.tabs.find((t) => t.id === preferTabId)
+    || group.tabs.find((t) => t.id === group.activeTabId)
+    || group.tabs[0];
+  if (target) loadTab(target);
+  layout();
+}
+
+// 每 CHECK_MS 跑一次：把策略判定点名的组睡掉。
+function runHibernationPolicy() {
+  if (!mainWindow) return;
+  const metas = groups.map((g) => ({
+    id: g.id,
+    lastUsedAt: g.lastUsedAt || 0,
+    isActive: g.id === activeGroupId,
+    hibernated: !!g.hibernated,
+  }));
+  let changed = false;
+  for (const id of planHibernation(metas, Date.now())) {
+    const g = findGroup(id);
+    if (g) { hibernateGroup(g); changed = true; }
+  }
+  if (changed) pushState();
+}
+
 function activateTab(id) {
   const found = findTab(id);
   if (!found) return;
-  activeGroupId = found.group.id;
+  const { group, tab } = found;
+  if (group.hibernated) wakeGroup(group, id);
+  if (!tab.view) buildTabView(group, tab, { load: false });
+  // 唤醒时只加载了组激活标签：别的标签首次被激活时在这里补加载。
+  if (!tab.loaded) loadTab(tab);
+  touchGroup(group);
+  activeGroupId = group.id;
   activeTabId = id;
-  found.group.activeTabId = id;
-  for (const { tab } of flatTabs()) tab.view.setVisible(tab.id === id);
+  group.activeTabId = id;
+  for (const { tab: t } of flatTabs()) {
+    if (t.view) t.view.setVisible(t.id === id);
+  }
   layout();
   pushState();
 }
@@ -417,7 +521,13 @@ function navigateTab(id, input) {
   const url = normalizeInput(input);
   if (!url) return;
   found.tab.url = url;
-  found.tab.webContents.loadURL(url).catch(() => {});
+  touchGroup(found.group);
+  if (found.group.hibernated) {
+    wakeGroup(found.group, id); // 先写好新网址，唤醒加载的就是它
+  } else if (found.tab.webContents) {
+    found.tab.webContents.loadURL(url).catch(() => {});
+    found.tab.loaded = true;
+  }
   pushState();
 }
 
@@ -428,8 +538,7 @@ function closeTab(id) {
   const flatBefore = flatTabs();
   const flatIdx = flatBefore.findIndex(({ tab: t }) => t.id === id);
   group.tabs.splice(indexInGroup, 1);
-  removeViewFromWindow(tab.view);
-  tab.view.destroy();
+  destroyTabView(tab);
   // 注意：分区数据刻意不删除——关闭标签不会注销登录，
   // 如需彻底清除，可在用户数据目录 Partitions/ 下删除对应文件夹。
   if (group.tabs.length === 0) {
@@ -465,10 +574,7 @@ function closeGroup(id) {
   // 分区数据不动，登录状态随分区保留，重新打开时整组回来。
   const entry = toClosedEntry(group, Date.now());
   if (entry) closedGroups = archiveClosed(closedGroups, entry);
-  for (const t of group.tabs) {
-    removeViewFromWindow(t.view);
-    t.view.destroy();
-  }
+  for (const t of group.tabs) destroyTabView(t);
   if (groups.length === 0) {
     const g = createGroup();
     if (g) activateTab(g.tabs[0].id);
@@ -594,6 +700,8 @@ function showGroupContextMenu(groupId) {
     'rename-group': () => {
       if (tabbarView) tabbarView.webContents.send('tabs:edit-group-name', groupId);
     },
+    'export-session': () => { exportGroupSession(group); },
+    'import-session': () => { importGroupSession(group); },
     'close-group': () => closeGroup(groupId),
   }, null);
 }
@@ -616,6 +724,89 @@ function renameGroup(id, name) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 登录状态导入/导出（1.2.0 新增）：按组导出/导入该组分区的全部     */
+/* Cookie。范围只含 Cookie，不含 localStorage/IndexedDB（见         */
+/* session-transfer.js 的说明）。导出文件等同登录凭证，对话框里会   */
+/* 明示妥善保管。session API 不依赖视图，休眠组也能直接导入、       */
+/* 不需要先唤醒；导入后只刷新该组已加载的标签。                     */
+/* ------------------------------------------------------------------ */
+async function exportGroupSession(group) {
+  if (!group || !mainWindow) return;
+  const sess = session.fromPartition(group.partition);
+  let cookies = [];
+  try { cookies = await sess.cookies.get({}); } catch (_) { cookies = []; }
+  const data = serializeExport({ exportedAt: Date.now(), groupName: group.name || '' }, cookies);
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: `导出组「${group.name || '未命名组'}」的登录状态`,
+    message: '导出文件包含该组的全部登录 Cookie，等同登录凭证，请妥善保管、不要外传。',
+    defaultPath: `multibrowser-cookies-group${groups.indexOf(group) + 1}.json`,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return;
+  try {
+    await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
+  } catch (_) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'error', title: '导出失败',
+      message: '写入文件失败，请换个位置再试。',
+      buttons: ['好'], noLink: true,
+    });
+  }
+}
+
+async function importGroupSession(group) {
+  if (!group || !mainWindow) return;
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: `导入登录状态到组「${group.name || '未命名组'}」`,
+    message: '支持本应用导出的 JSON，或 Netscape 格式的 cookies.txt；导入的 Cookie 写入该组，同名覆盖。',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Cookie 文件', extensions: ['json', 'txt'] },
+      { name: '全部文件', extensions: ['*'] },
+    ],
+  });
+  if (canceled || !filePaths || filePaths.length === 0) return;
+  let text = '';
+  try {
+    text = await fs.promises.readFile(filePaths[0], 'utf8');
+  } catch (_) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'error', title: '导入失败',
+      message: '读不到所选文件。',
+      buttons: ['好'], noLink: true,
+    });
+    return;
+  }
+  const cookies = parseCookiesText(text);
+  if (cookies.length === 0) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'error', title: '导入失败',
+      message: '这个文件里没解析出任何 Cookie，请确认是本应用导出的 JSON 或 Netscape cookies.txt。',
+      buttons: ['好'], noLink: true,
+    });
+    return;
+  }
+  const sess = session.fromPartition(group.partition);
+  let ok = 0;
+  let failed = 0;
+  for (const c of cookies) {
+    const details = cookieToSetDetails(c);
+    if (!details) { failed += 1; continue; }
+    try { await sess.cookies.set(details); ok += 1; } catch (_) { failed += 1; }
+  }
+  // 刷新该组已加载的标签让新登录态生效；休眠组没有活页面，不唤醒。
+  for (const t of group.tabs) {
+    if (t.webContents && t.loaded) t.webContents.reload();
+  }
+  await dialog.showMessageBox(mainWindow, {
+    type: 'info', title: '导入完成',
+    message: `已导入 ${ok} 条 Cookie${failed ? `，${failed} 条写入失败被跳过` : ''}。`,
+    detail: '该组已打开的页面已刷新。个别站点还会校验本地存储（本功能只导 Cookie），若仍提示未登录，请在该组里重新登录一次。',
+    buttons: ['好'], noLink: true,
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 已关闭的组（1.1.7 新增；取代 1.1.6 的关组二次确认）：关组可恢复   */
 /* 后不再需要确认，关掉直接进名单；名单里每个组可重新打开、改名、   */
 /* 彻底删除。只有彻底删除不可逆，所以确认只留给它。                 */
@@ -625,7 +816,10 @@ function reopenClosedGroup(id) {
   if (!entry) return { ok: false, reason: 'missing' };
   if (groups.length >= MAX_GROUPS) return { ok: false, reason: 'full' };
   closedGroups = removeClosed(closedGroups, id);
-  const group = { id: entry.id, partition: entry.partition, name: entry.name || '', activeTabId: null, tabs: [] };
+  const group = {
+    id: entry.id, partition: entry.partition, name: entry.name || '',
+    lastUsedAt: Date.now(), hibernated: false, activeTabId: null, tabs: [],
+  };
   groups.push(group);
   for (const t of entry.tabs) createTabInGroup(group, t.url, t.id || undefined);
   if (group.tabs.length === 0) createTabInGroup(group, NEW_TAB_URL);
@@ -753,6 +947,23 @@ function buildMenu() {
         { role: 'quit', label: '退出' },
       ],
     },
+    {
+      // 「编辑」菜单不可省（1.2.0 修复）：macOS 上复制/粘贴/剪切/
+      // 全选/撤销的快捷键靠应用菜单里的 role 角色项触发，缺了它
+      // 地址栏、组改名框、设置表单、网页内输入框的 Cmd+C/V 全部
+      // 失效（Windows 走原生编辑控件，所以一直没暴露）。快捷键由
+      // role 自带，不要手写 accelerator 以免冲突。
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -803,8 +1014,16 @@ function createWindow() {
   closedGroups = loadSavedClosedGroups();
   const saved = loadSavedGroups();
   if (saved.length > 0) {
+    // lastUsedAt 按存档顺序种子化：第一组最新、其余依次略旧，让
+    // 「最近使用」近似存档序，休眠的热备集合先保住排前面的组。
+    let seedIdx = 0;
     for (const s of saved) {
-      const group = { id: s.id, partition: s.partition, name: s.name || '', activeTabId: null, tabs: [] };
+      const group = {
+        id: s.id, partition: s.partition, name: s.name || '',
+        lastUsedAt: Date.now() - seedIdx * 1000, hibernated: false,
+        activeTabId: null, tabs: [],
+      };
+      seedIdx += 1;
       groups.push(group);
       for (const t of s.tabs) createTabInGroup(group, t.url, t.id);
       group.activeTabId = s.activeTabId && group.tabs.some((t) => t.id === s.activeTabId)
@@ -849,9 +1068,34 @@ ipcMain.on('tabs:reorder-groups', (_e, orderedIds) => reorderGroups(orderedIds))
 ipcMain.on('tabs:activate', (_e, id) => activateTab(id));
 ipcMain.on('tabs:activate-group', (_e, id) => activateGroup(id));
 ipcMain.on('tabs:navigate', (_e, id, input) => navigateTab(id, input));
-ipcMain.on('tabs:back', (_e, id) => { const f = findTab(id); if (f && canGoBack(f.tab.webContents)) f.tab.webContents.goBack(); });
-ipcMain.on('tabs:forward', (_e, id) => { const f = findTab(id); if (f && canGoForward(f.tab.webContents)) f.tab.webContents.goForward(); });
-ipcMain.on('tabs:reload', (_e, id) => { const f = findTab(id); if (f) f.tab.webContents.reload(); });
+ipcMain.on('tabs:prewarm-group', (_e, id) => {
+  // 预热（1.2.0）：鼠标悬停组标志时后台唤醒该组，不切换激活、
+  // 不改可见性；顺手刷新 lastUsedAt，让它在热备排序里靠前。
+  const g = findGroup(id);
+  if (!g) return;
+  touchGroup(g);
+  if (g.hibernated) { wakeGroup(g); pushState(); }
+});
+ipcMain.on('tabs:back', (_e, id) => {
+  const f = findTab(id);
+  if (!f) return;
+  if (f.group.hibernated) { wakeGroup(f.group, id); pushState(); }
+  if (f.tab.webContents && canGoBack(f.tab.webContents)) f.tab.webContents.goBack();
+});
+ipcMain.on('tabs:forward', (_e, id) => {
+  const f = findTab(id);
+  if (!f) return;
+  if (f.group.hibernated) { wakeGroup(f.group, id); pushState(); }
+  if (f.tab.webContents && canGoForward(f.tab.webContents)) f.tab.webContents.goForward();
+});
+ipcMain.on('tabs:reload', (_e, id) => {
+  const f = findTab(id);
+  if (!f) return;
+  if (f.group.hibernated) { wakeGroup(f.group, id); pushState(); }
+  if (!f.tab.webContents) return;
+  if (f.tab.loaded) f.tab.webContents.reload();
+  else loadTab(f.tab); // 视图在但还没加载过：刷新等于首次加载
+});
 ipcMain.on('tabs:request-state', () => pushState());
 ipcMain.on('tabs:tab-context-menu', (_e, id) => showTabContextMenu(id));
 ipcMain.on('tabs:group-context-menu', (_e, id) => showGroupContextMenu(id));
@@ -903,6 +1147,9 @@ app.on('web-contents-created', (_e, wc) => {
   }
 });
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  createWindow();
+  setInterval(runHibernationPolicy, CHECK_MS); // 分级休眠策略检查（1.2.0）
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

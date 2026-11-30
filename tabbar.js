@@ -1,7 +1,7 @@
 'use strict';
 // 标签栏渲染逻辑：只负责展示主进程发来的状态，并把点击/回车发回去。
 // 状态结构：{ activeTabId, activeGroupId, maxGroups, proxyLabel,
-//             groups: [{ id, label, color, activeTabId, tabs: [...] }] }
+//             groups: [{ id, label, color, name, hibernated, activeTabId, tabs: [...] }] }
 const tabrow = document.getElementById('tabrow');
 const urlInput = document.getElementById('url');
 const backBtn = document.getElementById('back');
@@ -152,7 +152,7 @@ function render() {
     gEl.dataset.groupId = g.id;
 
     const mark = document.createElement('button');
-    mark.className = 'gmark' + (g.id === state.activeGroupId ? ' active' : '');
+    mark.className = 'gmark' + (g.id === state.activeGroupId ? ' active' : '') + (g.hibernated ? ' hibernated' : '');
     mark.textContent = g.label;
     mark.style.background = g.color;
     mark.title = g.name ? `${g.name}（点击切换到该组，双击改名，按住可拖动换位）` : '切换到该组（双击改名，按住可拖动换位）';
@@ -163,6 +163,9 @@ function render() {
     mark.addEventListener('pointerdown', (e) => beginGroupDrag(e, g.id, gEl));
     mark.addEventListener('dblclick', () => startEditGroupName(g.id));
     mark.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tabsApi.groupContextMenu(g.id); });
+    // 悬停预热（1.2.0）：鼠标落到组标志上就通知主进程后台唤醒该组，
+    // 等真正点过去时页面多半已经加载好，切换不卡。
+    mark.addEventListener('mouseenter', () => window.tabsApi.prewarmGroup(g.id));
     gEl.appendChild(mark);
 
     if (editingGroupId === g.id) {

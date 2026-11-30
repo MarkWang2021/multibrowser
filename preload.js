@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('tabsApi', {
   reorderGroups: (orderedIds) => ipcRenderer.send('tabs:reorder-groups', orderedIds),
   activateTab: (id) => ipcRenderer.send('tabs:activate', id),
   activateGroup: (id) => ipcRenderer.send('tabs:activate-group', id),
+  prewarmGroup: (id) => ipcRenderer.send('tabs:prewarm-group', id),
   navigate: (id, input) => ipcRenderer.send('tabs:navigate', id, input),
   back: (id) => ipcRenderer.send('tabs:back', id),
   forward: (id) => ipcRenderer.send('tabs:forward', id),
