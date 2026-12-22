@@ -14,6 +14,9 @@ const closedPanel = document.getElementById('closedpanel');
 const closedList = document.getElementById('closedlist');
 const cpHint = document.getElementById('cphint');
 const cpClose = document.getElementById('cpclose');
+const menubar = document.getElementById('menubar');
+const splitter = document.getElementById('splitter');
+if (window.tabsApi.platform === 'darwin') document.body.classList.add('darwin');
 
 let state = { activeTabId: null, activeGroupId: null, maxGroups: 10, groups: [], closedGroups: [] };
 let closedPanelOpen = false; // 「已关闭的组」面板是否展开
@@ -378,7 +381,14 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && closedPanelOpen && !editingClosedId) setClosedPanel(false);
 });
 
-window.tabsApi.onState((s) => { state = s; render(); });
+window.tabsApi.onState((s) => {
+  state = s;
+  // 左栏宽度以主进程持久化值为准；拖动中不回写，避免和指针打架
+  if (!resizingSidebar && typeof s.sidebarWidth === 'number') {
+    sidebar.style.width = s.sidebarWidth + 'px';
+  }
+  render();
+});
 window.tabsApi.onFocusUrl(() => { urlInput.focus(); urlInput.select(); });
 window.tabsApi.onEditGroupName((id) => startEditGroupName(id));
 
@@ -403,5 +413,120 @@ urlInput.addEventListener('keydown', (e) => {
     render();
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* 自绘菜单栏（1.4.1）：Windows/Linux 原生菜单字号太小且不可控，     */
+/* 改 HTML 菜单（15px）；macOS 用系统菜单栏，这里不显示。菜单项与    */
+/* 原原生菜单一一对应，动作经 IPC 回主进程执行。点菜单时              */
+/* preventDefault 保住地址栏等输入框的焦点与选区，编辑类才有效。    */
+/* ------------------------------------------------------------------ */
+const MENUS = [
+  { label: '设置', items: [
+    { label: '代理设置...', action: 'proxy-settings', accel: 'Ctrl+,' },
+    { label: '休眠设置...', action: 'hibernation-settings' },
+    { sep: true },
+    { label: '退出', action: 'quit' },
+  ] },
+  { label: '备份', items: [
+    { label: '导出备份...', action: 'export-backup' },
+    { label: '导入备份...', action: 'import-backup' },
+  ] },
+  { label: '编辑', items: [
+    { label: '撤销', action: 'undo', accel: 'Ctrl+Z' },
+    { label: '重做', action: 'redo', accel: 'Ctrl+Y' },
+    { sep: true },
+    { label: '剪切', action: 'cut', accel: 'Ctrl+X' },
+    { label: '复制', action: 'copy', accel: 'Ctrl+C' },
+    { label: '粘贴', action: 'paste', accel: 'Ctrl+V' },
+    { label: '全选', action: 'select-all', accel: 'Ctrl+A' },
+  ] },
+];
+let openMenu = null; // { btn, dd }
+
+function closeMenu() {
+  if (!openMenu) return;
+  openMenu.btn.classList.remove('open');
+  openMenu.dd.hidden = true;
+  openMenu = null;
+}
+
+for (const menu of MENUS) {
+  const btn = document.createElement('button');
+  btn.className = 'menubtn';
+  btn.textContent = menu.label;
+  const dd = document.createElement('div');
+  dd.className = 'dropdown';
+  dd.hidden = true;
+  for (const item of menu.items) {
+    if (item.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'ddsep';
+      dd.appendChild(sep);
+      continue;
+    }
+    const el = document.createElement('button');
+    el.className = 'dditem';
+    const name = document.createElement('span');
+    name.textContent = item.label;
+    el.appendChild(name);
+    if (item.accel) {
+      const acc = document.createElement('span');
+      acc.className = 'accel';
+      acc.textContent = item.accel;
+      el.appendChild(acc);
+    }
+    el.addEventListener('mousedown', (e) => e.preventDefault());
+    el.addEventListener('click', () => { closeMenu(); window.tabsApi.menuAction(item.action); });
+    dd.appendChild(el);
+  }
+  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  btn.addEventListener('click', () => {
+    if (openMenu && openMenu.btn === btn) { closeMenu(); return; }
+    closeMenu();
+    dd.style.left = btn.offsetLeft + 'px';
+    dd.hidden = false;
+    btn.classList.add('open');
+    openMenu = { btn, dd };
+  });
+  // 菜单已打开时滑过其他菜单名直接切换（与原生菜单一致）
+  btn.addEventListener('mouseenter', () => {
+    if (openMenu && openMenu.btn !== btn) btn.click();
+  });
+  menubar.appendChild(btn);
+  menubar.appendChild(dd);
+}
+document.addEventListener('mousedown', (e) => {
+  if (openMenu && !menubar.contains(e.target)) closeMenu();
+});
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+/* ------------------------------------------------------------------ */
+/* 左栏拖宽（1.4.1）：拖右边缘手柄，110-320px；拖动中本地改宽并     */
+/* IPC 通知主进程 relayout 内容视图，主进程防抖落盘持久化。          */
+/* ------------------------------------------------------------------ */
+let resizingSidebar = false;
+splitter.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  resizingSidebar = true;
+  splitter.classList.add('dragging');
+  document.body.classList.add('resizing');
+  splitter.setPointerCapture(e.pointerId);
+});
+splitter.addEventListener('pointermove', (e) => {
+  if (!resizingSidebar) return;
+  const w = Math.max(110, Math.min(320, Math.round(e.clientX)));
+  sidebar.style.width = w + 'px';
+  window.tabsApi.setSidebarWidth(w);
+});
+function endSidebarResize() {
+  if (!resizingSidebar) return;
+  resizingSidebar = false;
+  splitter.classList.remove('dragging');
+  document.body.classList.remove('resizing');
+  window.tabsApi.setSidebarWidth(sidebar.offsetWidth); // 终值再报一次确保落盘
+}
+splitter.addEventListener('pointerup', endSidebarResize);
+splitter.addEventListener('pointercancel', endSidebarResize);
 
 window.tabsApi.requestState();

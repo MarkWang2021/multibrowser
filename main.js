@@ -57,14 +57,20 @@ const GROUP_MARKS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '�
 // 这样 1.1.3 的旧组在新版里标记和颜色都不变。
 // 颜色跟随序号（与 ①② 标志一致），组关闭后其余组序号前移、颜色随之对应。
 const GROUP_COLORS = ['#4dabf7', '#51cf66', '#fab005', '#9775fa', '#f783ac', '#fd7e14', '#20c997', '#f03e3e', '#1098ad', '#ae3ec9'];
-const TABBAR_HEIGHT = 84; // 标签行 44（加高，给横向滚动条留位）+ 导航行 40
-const SIDEBAR_WIDTH = 152; // 左侧组标签列宽（1.4.0）
+// 顶部高度（1.4.1 加高）：菜单行 38（仅 Windows/Linux 自绘菜单栏，
+// macOS 用系统菜单栏不占窗口）+ 标签行 52 + 导航行 48。
+const MENUBAR_HEIGHT = process.platform === 'darwin' ? 0 : 38;
+const TABBAR_HEIGHT = MENUBAR_HEIGHT + 52 + 48;
+const SIDEBAR_MIN = 110; // 左侧组列可拖宽范围（1.4.1）
+const SIDEBAR_MAX = 320;
+const SIDEBAR_DEFAULT = 152;
 const NEW_TAB_URL = 'about:blank';
 const SEARCH_ENGINE = 'https://duckduckgo.com/?q='; // 改这里可换默认搜索引擎
 
 const TABS_FILE = path.join(app.getPath('userData'), 'tabs.json');
 const PROXY_FILE = path.join(app.getPath('userData'), 'proxy-settings.json');
 const HIBERNATION_FILE = path.join(app.getPath('userData'), 'hibernation-settings.json');
+const UI_FILE = path.join(app.getPath('userData'), 'ui-settings.json');
 
 let mainWindow = null;
 let tabbarView = null;
@@ -79,6 +85,7 @@ let activeGroupId = null;
 let activeTabId = null;
 let currentProxy = defaultSettings();
 let currentHibernation = defaultHibernationSettings();
+let sidebarWidth = SIDEBAR_DEFAULT; // 左侧组列宽，可拖动调整并持久化（1.4.1）
 
 /* ------------------------------------------------------------------ */
 /* 代理设置：存盘、对所有组会话生效                                    */
@@ -116,6 +123,31 @@ function loadHibernationSettings() {
 
 function saveHibernationSettings() {
   try { fs.writeFileSync(HIBERNATION_FILE, JSON.stringify(currentHibernation, null, 2)); } catch (_) {}
+}
+
+/* ------------------------------------------------------------------ */
+/* 界面设置：左栏宽度拖动后存盘，重启恢复（1.4.1）                    */
+/* ------------------------------------------------------------------ */
+function clampSidebarWidth(px) {
+  const v = Math.round(Number(px) || SIDEBAR_DEFAULT);
+  return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, v));
+}
+
+function loadUiSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(UI_FILE, 'utf8'));
+    if (s && typeof s === 'object') sidebarWidth = clampSidebarWidth(s.sidebarWidth);
+  } catch (_) { /* 无存档或损坏时用默认宽 */ }
+}
+
+let uiSaveTimer = null;
+function saveUiSettingsSoon() {
+  // 拖动中 IPC 高频到达，落盘防抖 300ms，只写最后一次的宽度
+  if (uiSaveTimer) clearTimeout(uiSaveTimer);
+  uiSaveTimer = setTimeout(() => {
+    uiSaveTimer = null;
+    try { fs.writeFileSync(UI_FILE, JSON.stringify({ sidebarWidth }, null, 2)); } catch (_) {}
+  }, 300);
 }
 
 function applyProxyToSession(sess) {
@@ -309,7 +341,7 @@ function layout() {
   // 标签栏视图铺满整窗：左侧组列 + 顶部标签/导航行；内容视图盖在右下区域之上
   if (tabbarView) tabbarView.setBounds({ x: 0, y: 0, width: w, height: h });
   for (const { tab } of flatTabs()) {
-    if (tab.view) tab.view.setBounds({ x: SIDEBAR_WIDTH, y: th, width: Math.max(0, w - SIDEBAR_WIDTH), height: Math.max(0, h - th) });
+    if (tab.view) tab.view.setBounds({ x: sidebarWidth, y: th, width: Math.max(0, w - sidebarWidth), height: Math.max(0, h - th) });
   }
 }
 
@@ -318,6 +350,7 @@ function publicState() {
     activeTabId,
     activeGroupId,
     maxGroups: MAX_GROUPS,
+    sidebarWidth,
     proxyLabel: proxyLabel(currentProxy),
     closedGroups: closedGroups.map((e) => ({
       id: e.id,
@@ -428,6 +461,7 @@ function buildTabView(group, tab, opts) {
     if (key === 't') { const t = createTabInGroup(group); if (t) activateTab(t.id); }
     else if (key === 'w') { closeTab(tab.id); }
     else if (key === 'l') { if (tabbarView) tabbarView.webContents.send('tabs:focus-url'); }
+    else if (key === ',' && input.type === 'keyDown') { openSettingsWindow('proxy'); } // 原菜单加速键 CmdOrCtrl+,（1.4.1 自绘菜单后靠此兜底）
     else if (key === 'tab') { cycleTab(input.shift ? -1 : 1); }
   });
 
@@ -1263,6 +1297,7 @@ function createTabbar() {
     }
     else if (key === 'w' && activeTabId) { closeTab(activeTabId); }
     else if (key === 'tab') { cycleTab(input.shift ? -1 : 1); }
+    else if (key === ',' && input.type === 'keyDown') { openSettingsWindow('proxy'); }
   });
   addViewToWindow(wrapped);
   wrapped.webContents.loadFile(path.join(__dirname, 'tabbar.html'));
@@ -1305,6 +1340,15 @@ function openSettingsWindow(section) {
 }
 
 function buildMenu() {
+  // 1.4.1：Windows/Linux 原生菜单字号不可控且太小，改 tabbar 内
+  // 自绘菜单栏（大字号），原生菜单隐藏；菜单动作走 tabs:menu-action
+  // IPC，加速键 CmdOrCtrl+, 由 before-input-event 兜底。macOS 的
+  // 菜单栏在系统顶部（字号正常），且编辑 role 是 Cmd+C/V 的命门
+  // （1.2.0 修复），保留原生菜单、自绘菜单栏在 Mac 上不显示。
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+    return;
+  }
   const template = [
     {
       label: '设置',
@@ -1347,6 +1391,7 @@ function buildMenu() {
 function createWindow() {
   loadProxySettings();
   loadHibernationSettings();
+  loadUiSettings();
   buildMenu();
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -1440,6 +1485,31 @@ ipcMain.handle('tabs:delete-closed-group', (_e, id) => deleteClosedGroup(id));
 ipcMain.on('tabs:panel-height', (_e, px) => {
   const v = Math.max(0, Math.min(360, Math.round(Number(px) || 0)));
   if (v !== panelExtraHeight) { panelExtraHeight = v; layout(); }
+});
+ipcMain.on('tabs:sidebar-width', (_e, px) => {
+  // 左栏拖宽（1.4.1）：渲染进程拖动中实时上报，内容视图跟随 relayout
+  const v = clampSidebarWidth(px);
+  if (v !== sidebarWidth) { sidebarWidth = v; layout(); saveUiSettingsSoon(); }
+});
+ipcMain.on('tabs:menu-action', (_e, action) => {
+  // 自绘菜单栏动作（1.4.1，Windows/Linux）；与原原生菜单一一对应。
+  // 编辑类作用于标签栏 webContents 当前聚焦的输入框（地址栏/改名框），
+  // 渲染进程点菜单时 preventDefault 保住焦点与选区。
+  const wc = tabbarView ? tabbarView.webContents : null;
+  switch (action) {
+    case 'proxy-settings': openSettingsWindow('proxy'); break;
+    case 'hibernation-settings': openSettingsWindow('hibernation'); break;
+    case 'quit': app.quit(); break;
+    case 'export-backup': openBackupExportWindow(); break;
+    case 'import-backup': importBackup(); break;
+    case 'undo': if (wc) wc.undo(); break;
+    case 'redo': if (wc) wc.redo(); break;
+    case 'cut': if (wc) wc.cut(); break;
+    case 'copy': if (wc) wc.copy(); break;
+    case 'paste': if (wc) wc.paste(); break;
+    case 'select-all': if (wc) wc.selectAll(); break;
+    default: break;
+  }
 });
 ipcMain.on('tabs:reorder-groups', (_e, orderedIds) => reorderGroups(orderedIds));
 ipcMain.on('tabs:activate', (_e, id) => activateTab(id));
