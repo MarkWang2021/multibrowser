@@ -30,8 +30,14 @@
   button { padding: 8px 20px; border-radius: 6px; font-size: 14px; cursor: pointer; }
   #save, #hibSave { background: #1971c2; color: #fff; border: none; }
   #save:hover, #hibSave:hover { background: #1864ab; }
-  #cancel, #hibCancel { background: #fff; color: #495057; border: 1px solid #ced4da; }
-  #cancel:hover, #hibCancel:hover { background: #f8f9fa; }
+  #cancel, #hibCancel, #uiClose { background: #fff; color: #495057; border: 1px solid #ced4da; }
+  #cancel:hover, #hibCancel:hover, #uiClose:hover { background: #f8f9fa; }
+  .fontrow { display: flex; align-items: center; gap: 8px; }
+  .fontrow select { flex: 1.4; }
+  .fontrow input[type="text"] { flex: 1.4; }
+  .fontrow input[type="range"] { flex: 1; }
+  .fontrow input[type="number"] { width: 64px; flex: none; }
+  .fontrow .unit { color: #868e96; font-size: 12px; flex: none; }
 </style>
 </head>
 <body>
@@ -113,6 +119,22 @@
   <div class="actions">
     <button id="hibCancel">关闭</button>
     <button id="hibSave">保存休眠设置</button>
+  </div>
+  </div>
+  <div id="secUi">
+  <div id="uiRows"></div>
+  <div class="group">
+    <label>左侧栏间距</label>
+    <div class="fontrow">
+      <input type="range" id="uiGapRange" min="0" max="16" step="1">
+      <input type="number" id="uiGapNum" min="0" max="16" step="1">
+      <span class="unit">px</span>
+    </div>
+    <div class="hint">左侧组标签之间的上下间距（0–16px，默认 4）。</div>
+  </div>
+  <div class="hint">字体与字号改动即时生效并自动保存，不用点保存；字号范围 10–22px。</div>
+  <div class="actions">
+    <button id="uiClose">关闭</button>
   </div>
   </div>
   <script src="settings.js"></script>

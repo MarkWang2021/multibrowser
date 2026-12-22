@@ -381,8 +381,24 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && closedPanelOpen && !editingClosedId) setClosedPanel(false);
 });
 
+const DEFAULT_FONT_STACK = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+function applyUiSettings(ui) {
+  // 界面字体/间距（1.4.2）：主进程下发，写 CSS 变量即时生效
+  if (!ui || typeof ui !== 'object') return;
+  const root = document.documentElement.style;
+  for (const k of ['menu', 'sidebar', 'tab']) {
+    const f = ui.fonts && ui.fonts[k];
+    if (!f) continue;
+    const fam = String(f.family || '').replace(/["\\]/g, '').trim();
+    root.setProperty('--' + k + '-font', fam ? '"' + fam + '", ' + DEFAULT_FONT_STACK : DEFAULT_FONT_STACK);
+    if (Number.isFinite(Number(f.size))) root.setProperty('--' + k + '-size', Number(f.size) + 'px');
+  }
+  if (Number.isFinite(Number(ui.sidebarGap))) root.setProperty('--sidebar-gap', Number(ui.sidebarGap) + 'px');
+}
+
 window.tabsApi.onState((s) => {
   state = s;
+  applyUiSettings(s.ui);
   // 左栏宽度以主进程持久化值为准；拖动中不回写，避免和指针打架
   if (!resizingSidebar && typeof s.sidebarWidth === 'number') {
     sidebar.style.width = s.sidebarWidth + 'px';
@@ -424,6 +440,7 @@ const MENUS = [
   { label: '设置', items: [
     { label: '代理设置...', action: 'proxy-settings', accel: 'Ctrl+,' },
     { label: '休眠设置...', action: 'hibernation-settings' },
+    { label: '界面设置...', action: 'appearance-settings' },
     { sep: true },
     { label: '退出', action: 'quit' },
   ] },

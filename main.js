@@ -86,6 +86,18 @@ let activeTabId = null;
 let currentProxy = defaultSettings();
 let currentHibernation = defaultHibernationSettings();
 let sidebarWidth = SIDEBAR_DEFAULT; // 左侧组列宽，可拖动调整并持久化（1.4.1）
+// 界面字体/间距（1.4.2）：菜单栏/左侧栏/Tab 页各自字体+字号，左栏组行间距。
+// 默认字号 = 1.4.1 现值减 1 号（菜单 15->14、组名 14->13、标签 13->12、
+// 地址栏 14->13 随 Tab 字号 +1 派生）；family 空串 = 系统默认字体栈。
+const UI_DEFAULTS = {
+  fonts: {
+    menu: { family: '', size: 14 },
+    sidebar: { family: '', size: 13 },
+    tab: { family: '', size: 12 },
+  },
+  sidebarGap: 4, // 组行间距 px（1.4.1 现值 gap:4）
+};
+let uiSettings = JSON.parse(JSON.stringify(UI_DEFAULTS));
 
 /* ------------------------------------------------------------------ */
 /* 代理设置：存盘、对所有组会话生效                                    */
@@ -133,11 +145,30 @@ function clampSidebarWidth(px) {
   return Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, v));
 }
 
+function normalizeUiSettings(s) {
+  const out = JSON.parse(JSON.stringify(UI_DEFAULTS));
+  if (!s || typeof s !== 'object') return out;
+  for (const k of ['menu', 'sidebar', 'tab']) {
+    const f = s.fonts && s.fonts[k];
+    if (!f || typeof f !== 'object') continue;
+    // 字体名进 CSS 变量前清洗引号/分号/花括号，防注入坏样式
+    out.fonts[k].family = String(f.family || '').replace(/["';{}<>\\]/g, '').trim().slice(0, 60);
+    const size = Math.round(Number(f.size));
+    if (Number.isFinite(size)) out.fonts[k].size = Math.max(10, Math.min(22, size));
+  }
+  const gap = Math.round(Number(s.sidebarGap));
+  if (Number.isFinite(gap)) out.sidebarGap = Math.max(0, Math.min(16, gap));
+  return out;
+}
+
 function loadUiSettings() {
   try {
     const s = JSON.parse(fs.readFileSync(UI_FILE, 'utf8'));
-    if (s && typeof s === 'object') sidebarWidth = clampSidebarWidth(s.sidebarWidth);
-  } catch (_) { /* 无存档或损坏时用默认宽 */ }
+    if (s && typeof s === 'object') {
+      sidebarWidth = clampSidebarWidth(s.sidebarWidth);
+      uiSettings = normalizeUiSettings(s);
+    }
+  } catch (_) { /* 无存档或损坏时用默认宽与默认字体 */ }
 }
 
 let uiSaveTimer = null;
@@ -146,7 +177,7 @@ function saveUiSettingsSoon() {
   if (uiSaveTimer) clearTimeout(uiSaveTimer);
   uiSaveTimer = setTimeout(() => {
     uiSaveTimer = null;
-    try { fs.writeFileSync(UI_FILE, JSON.stringify({ sidebarWidth }, null, 2)); } catch (_) {}
+    try { fs.writeFileSync(UI_FILE, JSON.stringify({ sidebarWidth, ...uiSettings }, null, 2)); } catch (_) {}
   }, 300);
 }
 
@@ -351,6 +382,7 @@ function publicState() {
     activeGroupId,
     maxGroups: MAX_GROUPS,
     sidebarWidth,
+    ui: uiSettings,
     proxyLabel: proxyLabel(currentProxy),
     closedGroups: closedGroups.map((e) => ({
       id: e.id,
@@ -1308,8 +1340,8 @@ function createTabbar() {
 /* 菜单与代理设置窗口                                                  */
 /* ------------------------------------------------------------------ */
 function openSettingsWindow(section) {
-  const sec = section === 'hibernation' ? 'hibernation' : 'proxy';
-  const title = sec === 'hibernation' ? '休眠设置' : '代理设置';
+  const sec = ['hibernation', 'appearance'].includes(section) ? section : 'proxy';
+  const title = sec === 'hibernation' ? '休眠设置' : sec === 'appearance' ? '界面设置' : '代理设置';
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.setTitle(title);
     settingsWindow.webContents.send('settings:section', sec);
@@ -1318,7 +1350,7 @@ function openSettingsWindow(section) {
   }
   settingsWindow = new BrowserWindow({
     width: 620,
-    height: sec === 'hibernation' ? 480 : 640,
+    height: sec === 'hibernation' ? 480 : sec === 'appearance' ? 700 : 640,
     minWidth: 520,
     minHeight: 420,
     parent: mainWindow,
@@ -1355,6 +1387,7 @@ function buildMenu() {
       submenu: [
         { label: '代理设置...', accelerator: 'CmdOrCtrl+,', click: () => openSettingsWindow('proxy') },
         { label: '休眠设置...', click: () => openSettingsWindow('hibernation') },
+        { label: '界面设置...', click: () => openSettingsWindow('appearance') },
         { type: 'separator' },
         { role: 'quit', label: '退出' },
       ],
@@ -1499,6 +1532,7 @@ ipcMain.on('tabs:menu-action', (_e, action) => {
   switch (action) {
     case 'proxy-settings': openSettingsWindow('proxy'); break;
     case 'hibernation-settings': openSettingsWindow('hibernation'); break;
+    case 'appearance-settings': openSettingsWindow('appearance'); break;
     case 'quit': app.quit(); break;
     case 'export-backup': openBackupExportWindow(); break;
     case 'import-backup': importBackup(); break;
@@ -1584,6 +1618,15 @@ ipcMain.handle('proxy:set', (_e, s) => {
 });
 ipcMain.on('proxy:close', () => {
   if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
+});
+
+ipcMain.handle('ui:get', () => uiSettings);
+ipcMain.handle('ui:set', (_e, s) => {
+  // 界面设置（1.4.2）：清洗钳制后存盘并广播，标签栏即时应用 CSS 变量
+  uiSettings = normalizeUiSettings(s);
+  saveUiSettingsSoon();
+  pushState();
+  return { ok: true, settings: uiSettings };
 });
 
 ipcMain.handle('hibernation:get', () => currentHibernation);

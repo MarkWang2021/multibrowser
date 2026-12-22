@@ -13,7 +13,13 @@ contextBridge.exposeInMainWorld('hibernationApi', {
   set: (settings) => ipcRenderer.invoke('hibernation:set', settings),
 });
 
-// 窗口按菜单入口切换显示哪一节（代理设置 / 休眠设置）。
+contextBridge.exposeInMainWorld('uiApi', {
+  platform: process.platform, // darwin 菜单栏是系统原生，字体设置不生效
+  get: () => ipcRenderer.invoke('ui:get'),
+  set: (settings) => ipcRenderer.invoke('ui:set', settings),
+});
+
+// 窗口按菜单入口切换显示哪一节（代理 / 休眠 / 界面设置）。
 contextBridge.exposeInMainWorld('settingsApi', {
   onSection: (cb) => ipcRenderer.on('settings:section', (_e, s) => cb(s)),
 });
