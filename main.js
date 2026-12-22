@@ -34,6 +34,10 @@
 
 const { app, BrowserWindow, BrowserView, WebContentsView, ipcMain, Menu, session, clipboard, dialog } = require('electron');
 const path = require('path');
+// 1.4.4 改名「多分组浏览器」：先固定 userData 到旧目录 multibrowser，
+// 再改应用名，避免 productName 变化导致分组/登录数据丢失。
+app.setPath('userData', path.join(app.getPath('appData'), 'multibrowser'));
+app.setName('多分组浏览器');
 const fs = require('fs');
 const crypto = require('crypto');
 const { defaultSettings, validateProxySettings, buildProxyConfig, proxyLabel } = require('./proxy-config');
@@ -1431,7 +1435,7 @@ function createWindow() {
     height: 860,
     minWidth: 720,
     minHeight: 480,
-    title: 'multibrowser',
+    title: '多分组浏览器',
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -1444,7 +1448,7 @@ function createWindow() {
     dialog.showMessageBox(mainWindow, {
       type: 'question',
       title: '关闭程序',
-      message: '确定关闭 multibrowser 吗？',
+      message: '确定关闭多分组浏览器吗？',
       detail: `当前 ${groups.length} 个组、${flatTabs().length} 个标签页。重新打开时都会恢复（登录状态保留），已关闭的组名单也在。`,
       buttons: ['关闭程序', '取消'],
       defaultId: 1,

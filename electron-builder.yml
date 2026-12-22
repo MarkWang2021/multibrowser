@@ -1,5 +1,5 @@
 appId: app.multibrowser.browser
-productName: multibrowser
+productName: 多分组浏览器
 artifactName: "multibrowser ${version}.${ext}"
 files:
   - main.js
