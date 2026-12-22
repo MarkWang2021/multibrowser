@@ -58,6 +58,7 @@ const GROUP_MARKS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '�
 // 颜色跟随序号（与 ①② 标志一致），组关闭后其余组序号前移、颜色随之对应。
 const GROUP_COLORS = ['#4dabf7', '#51cf66', '#fab005', '#9775fa', '#f783ac', '#fd7e14', '#20c997', '#f03e3e', '#1098ad', '#ae3ec9'];
 const TABBAR_HEIGHT = 84; // 标签行 44（加高，给横向滚动条留位）+ 导航行 40
+const SIDEBAR_WIDTH = 152; // 左侧组标签列宽（1.4.0）
 const NEW_TAB_URL = 'about:blank';
 const SEARCH_ENGINE = 'https://duckduckgo.com/?q='; // 改这里可换默认搜索引擎
 
@@ -305,9 +306,10 @@ function layout() {
   if (!mainWindow) return;
   const [w, h] = mainWindow.getContentSize();
   const th = TABBAR_HEIGHT + panelExtraHeight;
-  if (tabbarView) tabbarView.setBounds({ x: 0, y: 0, width: w, height: th });
+  // 标签栏视图铺满整窗：左侧组列 + 顶部标签/导航行；内容视图盖在右下区域之上
+  if (tabbarView) tabbarView.setBounds({ x: 0, y: 0, width: w, height: h });
   for (const { tab } of flatTabs()) {
-    if (tab.view) tab.view.setBounds({ x: 0, y: TABBAR_HEIGHT + panelExtraHeight, width: w, height: Math.max(0, h - th) });
+    if (tab.view) tab.view.setBounds({ x: SIDEBAR_WIDTH, y: th, width: Math.max(0, w - SIDEBAR_WIDTH), height: Math.max(0, h - th) });
   }
 }
 

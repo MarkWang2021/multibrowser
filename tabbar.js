@@ -3,11 +3,12 @@
 // 状态结构：{ activeTabId, activeGroupId, maxGroups, proxyLabel,
 //             groups: [{ id, label, color, name, hibernated, activeTabId, tabs: [...] }] }
 const tabrow = document.getElementById('tabrow');
+const sidebar = document.getElementById('sidebar');
+const grouplist = document.getElementById('grouplist');
 const urlInput = document.getElementById('url');
 const backBtn = document.getElementById('back');
 const fwdBtn = document.getElementById('forward');
 const reloadBtn = document.getElementById('reload');
-const badge = document.getElementById('badge');
 const closedBtn = document.getElementById('closedbtn');
 const closedPanel = document.getElementById('closedpanel');
 const closedList = document.getElementById('closedlist');
@@ -20,7 +21,7 @@ let editingClosedId = null; // 正在面板里改名的已关闭组；改名期�
 let closedHint = ''; // 面板内的临时提示（如组已满无法恢复）
 let urlEditing = false; // 地址栏正在被用户编辑时，不被状态刷新打断
 let editingGroupId = null; // 正在就地改名的组；改名期间暂停重渲染，避免输入框被状态刷新冲掉
-let dragCandidate = null; // 按下组标志/组名但还没拖出门槛：{ id, el, startX }
+let dragCandidate = null; // 按下组标签但还没拖出门槛：{ id, el, startY }
 let dragging = null; // 正在拖动的组：{ id, el, targetIndex }；拖动期间暂停重渲染
 let suppressMarkClickUntil = 0; // 拖完松手后的那次 click 要压掉，别误触发切换组
 
@@ -37,7 +38,7 @@ function startEditGroupName(id) {
   if (!state.groups.some((g) => g.id === id)) return;
   editingGroupId = id;
   render();
-  const input = tabrow.querySelector('.gname-edit');
+  const input = grouplist.querySelector('.gname-edit');
   if (input) { input.focus(); input.select(); }
 }
 
@@ -57,50 +58,50 @@ const DRAG_THRESHOLD = 6; // px，超过才算拖动
 
 function beginGroupDrag(e, id, el) {
   if (e.button !== 0 || editingGroupId || dragging) return;
-  dragCandidate = { id, el, startX: e.clientX };
+  dragCandidate = { id, el, startY: e.clientY };
 }
 
 function groupEls() {
-  return [...tabrow.querySelectorAll('.group')];
+  return [...grouplist.querySelectorAll('.group')];
 }
 
-// 按指针横坐标算落点下标（在「去掉被拖组之后」的序列里的插入位置）。
-function dragTargetIndex(pointerX) {
+// 按指针纵坐标算落点下标（在「去掉被拖组之后」的序列里的插入位置）。
+function dragTargetIndex(pointerY) {
   const others = groupEls().filter((el) => el.dataset.groupId !== dragging.id);
   for (let i = 0; i < others.length; i++) {
     const r = others[i].getBoundingClientRect();
-    if (pointerX < r.left + r.width / 2) return i;
+    if (pointerY < r.top + r.height / 2) return i;
   }
   return others.length;
 }
 
 function paintDragIndicator(targetIndex) {
   const others = groupEls().filter((el) => el.dataset.groupId !== dragging.id);
-  for (const el of others) el.classList.remove('drag-over-left', 'drag-over-right');
+  for (const el of others) el.classList.remove('drag-over-top', 'drag-over-bottom');
   if (others.length === 0) return;
   if (targetIndex >= others.length) {
-    others[others.length - 1].classList.add('drag-over-right');
+    others[others.length - 1].classList.add('drag-over-bottom');
   } else {
-    others[targetIndex].classList.add('drag-over-left');
+    others[targetIndex].classList.add('drag-over-top');
   }
 }
 
 window.addEventListener('pointermove', (e) => {
   if (!dragCandidate && !dragging) return;
   if (!dragging && dragCandidate) {
-    if (Math.abs(e.clientX - dragCandidate.startX) < DRAG_THRESHOLD) return;
+    if (Math.abs(e.clientY - dragCandidate.startY) < DRAG_THRESHOLD) return;
     dragging = { id: dragCandidate.id, el: dragCandidate.el, targetIndex: null };
     dragging.el.classList.add('dragging');
   }
   if (dragging) {
-    const dx = e.clientX - dragCandidate.startX;
-    dragging.el.style.transform = `translateX(${dx}px)`;
-    dragging.targetIndex = dragTargetIndex(e.clientX);
+    const dy = e.clientY - dragCandidate.startY;
+    dragging.el.style.transform = `translateY(${dy}px)`;
+    dragging.targetIndex = dragTargetIndex(e.clientY);
     paintDragIndicator(dragging.targetIndex);
-    // 拖到标签行左右边缘时自动横向滚动
-    const rowRect = tabrow.getBoundingClientRect();
-    if (e.clientX < rowRect.left + 40) tabrow.scrollLeft -= 10;
-    else if (e.clientX > rowRect.right - 40) tabrow.scrollLeft += 10;
+    // 拖到组列上下边缘时自动纵向滚动
+    const sbRect = sidebar.getBoundingClientRect();
+    if (e.clientY < sbRect.top + 40) sidebar.scrollTop -= 10;
+    else if (e.clientY > sbRect.bottom - 40) sidebar.scrollTop += 10;
   }
 });
 
@@ -109,7 +110,7 @@ window.addEventListener('pointerup', () => {
     const { id, el, targetIndex } = dragging;
     el.classList.remove('dragging');
     el.style.transform = '';
-    for (const other of groupEls()) other.classList.remove('drag-over-left', 'drag-over-right');
+    for (const other of groupEls()) other.classList.remove('drag-over-top', 'drag-over-bottom');
     dragging = null;
     dragCandidate = null;
     suppressMarkClickUntil = Date.now() + 250;
@@ -136,7 +137,7 @@ function render() {
   // 要放行去画它；被改名的组若已不存在则直接退出编辑态。
   if (editingGroupId) {
     const stillThere = state.groups.some((g) => g.id === editingGroupId);
-    if (stillThere && tabrow.querySelector('.gname-edit')) return;
+    if (stillThere && grouplist.querySelector('.gname-edit')) return;
     if (!stillThere) editingGroupId = null;
   }
   // 拖动进行中同样不重渲染（被拖的组元素带着位移样式，重画会把它打回原位）
@@ -145,27 +146,19 @@ function render() {
     dragging = null;
     dragCandidate = null;
   }
-  tabrow.innerHTML = '';
+  // 左侧组列：每组一行（色标+组名+关组），点击切换组
+  grouplist.innerHTML = '';
   for (const g of state.groups) {
     const gEl = document.createElement('div');
-    gEl.className = 'group';
+    gEl.className = 'group' + (g.id === state.activeGroupId ? ' active' : '') + (g.hibernated ? ' hibernated' : '');
     gEl.dataset.groupId = g.id;
+    gEl.title = g.name ? `${g.name}（点击切换到该组，双击改名，按住可拖动换位）` : '切换到该组（双击改名，按住可拖动换位）';
+    gEl.style.borderLeftColor = g.color;
 
-    const mark = document.createElement('button');
-    mark.className = 'gmark' + (g.id === state.activeGroupId ? ' active' : '') + (g.hibernated ? ' hibernated' : '');
+    const mark = document.createElement('span');
+    mark.className = 'gmark';
     mark.textContent = g.label;
     mark.style.background = g.color;
-    mark.title = g.name ? `${g.name}（点击切换到该组，双击改名，按住可拖动换位）` : '切换到该组（双击改名，按住可拖动换位）';
-    mark.addEventListener('click', () => {
-      if (Date.now() < suppressMarkClickUntil) return; // 刚才是拖动，不是点击
-      window.tabsApi.activateGroup(g.id);
-    });
-    mark.addEventListener('pointerdown', (e) => beginGroupDrag(e, g.id, gEl));
-    mark.addEventListener('dblclick', () => startEditGroupName(g.id));
-    mark.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tabsApi.groupContextMenu(g.id); });
-    // 悬停预热（1.2.0）：鼠标落到组标志上就通知主进程后台唤醒该组，
-    // 等真正点过去时页面多半已经加载好，切换不卡。
-    mark.addEventListener('mouseenter', () => window.tabsApi.prewarmGroup(g.id));
     gEl.appendChild(mark);
 
     if (editingGroupId === g.id) {
@@ -181,22 +174,57 @@ function render() {
       });
       input.addEventListener('blur', () => finishEditGroupName(true, g.id, input.value));
       input.addEventListener('click', (e) => e.stopPropagation());
+      input.addEventListener('pointerdown', (e) => e.stopPropagation());
       gEl.appendChild(input);
-    } else if (g.name) {
+    } else {
       const nameEl = document.createElement('span');
       nameEl.className = 'gname';
-      nameEl.textContent = g.name;
-      nameEl.title = `${g.name}（双击改名，按住可拖动换位）`;
-      nameEl.addEventListener('dblclick', () => startEditGroupName(g.id));
-      nameEl.addEventListener('pointerdown', (e) => beginGroupDrag(e, g.id, gEl));
+      nameEl.textContent = g.name || '未命名组';
       gEl.appendChild(nameEl);
+      const cnt = document.createElement('span');
+      cnt.className = 'gcount';
+      cnt.textContent = g.tabs.length;
+      cnt.title = `${g.tabs.length} 个标签`;
+      gEl.appendChild(cnt);
     }
 
-    for (const t of g.tabs) {
+    const gclose = document.createElement('button');
+    gclose.className = 'gclose';
+    gclose.textContent = '×';
+    gclose.title = '关闭该组（可在「已关闭的组」里重新打开）';
+    gclose.addEventListener('click', (e) => { e.stopPropagation(); window.tabsApi.closeGroup(g.id); });
+    gclose.addEventListener('pointerdown', (e) => e.stopPropagation());
+    gEl.appendChild(gclose);
+
+    gEl.addEventListener('click', () => {
+      if (Date.now() < suppressMarkClickUntil) return; // 刚才是拖动，不是点击
+      window.tabsApi.activateGroup(g.id);
+    });
+    gEl.addEventListener('pointerdown', (e) => beginGroupDrag(e, g.id, gEl));
+    gEl.addEventListener('dblclick', () => startEditGroupName(g.id));
+    gEl.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tabsApi.groupContextMenu(g.id); });
+    // 悬停预热：鼠标落到组标签上就通知主进程后台唤醒该组
+    gEl.addEventListener('mouseenter', () => window.tabsApi.prewarmGroup(g.id));
+    grouplist.appendChild(gEl);
+  }
+
+  const ng = document.createElement('button');
+  ng.id = 'newgroup';
+  ng.textContent = '+ 新建组';
+  ng.title = state.groups.length >= state.maxGroups ? `最多 ${state.maxGroups} 个组` : '新建标签组（默认带 1 个空白标签）';
+  ng.disabled = state.groups.length >= state.maxGroups;
+  ng.addEventListener('click', () => window.tabsApi.newGroup());
+  grouplist.appendChild(ng);
+
+  // 顶部标签行：只显示当前组的标签
+  tabrow.innerHTML = '';
+  const activeGroup = state.groups.find((g) => g.id === state.activeGroupId) || state.groups[0];
+  if (activeGroup) {
+    for (const t of activeGroup.tabs) {
       const el = document.createElement('div');
       el.className = 'tab' + (t.id === state.activeTabId ? ' active' : '');
       el.title = t.url || '';
-      el.style.borderTopColor = g.color;
+      el.style.borderTopColor = activeGroup.color;
       const dot = document.createElement('span');
       dot.className = 'dot' + (t.loading ? ' loading' : '');
       const title = document.createElement('span');
@@ -212,39 +240,20 @@ function render() {
       el.appendChild(close);
       el.addEventListener('click', () => window.tabsApi.activateTab(t.id));
       el.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tabsApi.tabContextMenu(t.id); });
-      gEl.appendChild(el);
+      tabrow.appendChild(el);
     }
-
     const add = document.createElement('button');
     add.className = 'gadd';
     add.textContent = '+';
     add.title = '在本组新建标签';
-    add.addEventListener('click', () => window.tabsApi.newTabInGroup(g.id));
-    gEl.appendChild(add);
-
-    const gclose = document.createElement('button');
-    gclose.className = 'gclose';
-    gclose.textContent = '×';
-    gclose.title = '关闭该组（可在「已关闭的组」里重新打开）';
-    gclose.addEventListener('click', (e) => { e.stopPropagation(); window.tabsApi.closeGroup(g.id); });
-    gEl.appendChild(gclose);
-
-    tabrow.appendChild(gEl);
+    add.addEventListener('click', () => window.tabsApi.newTabInGroup(activeGroup.id));
+    tabrow.appendChild(add);
   }
-
-  const ng = document.createElement('button');
-  ng.id = 'newgroup';
-  ng.textContent = '+ 组';
-  ng.title = state.groups.length >= state.maxGroups ? `最多 ${state.maxGroups} 个组` : '新建标签组（默认带 1 个空白标签）';
-  ng.disabled = state.groups.length >= state.maxGroups;
-  ng.addEventListener('click', () => window.tabsApi.newGroup());
-  tabrow.appendChild(ng);
 
   const active = findActiveTab();
   backBtn.disabled = !active || !active.canGoBack;
   fwdBtn.disabled = !active || !active.canGoForward;
   reloadBtn.disabled = !active;
-  badge.textContent = `${state.groups.length}/${state.maxGroups} 个组 · 组内共享会话 · 组间隔离 · 代理：${state.proxyLabel || '直连'}`;
   if (active && !urlEditing && document.activeElement !== urlInput) {
     urlInput.value = active.url || '';
   }
@@ -266,7 +275,7 @@ function fmtClosedAt(ts) {
 
 function reportPanelHeight() {
   requestAnimationFrame(() => {
-    window.tabsApi.setPanelHeight(closedPanelOpen ? closedPanel.offsetHeight : 0);
+    window.tabsApi.setPanelHeight(0); // 面板在左栏内展开，不再撑高顶部
   });
 }
 

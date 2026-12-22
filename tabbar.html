@@ -5,23 +5,29 @@
 <title>多会话浏览器</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f1f3f5; }
+  html, body { margin: 0; height: 100%; overflow: hidden; display: flex; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #f1f3f5; }
   #tabrow { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 0; height: 44px; overflow-x: auto; scrollbar-width: thin; }
   #tabrow::-webkit-scrollbar { height: 8px; }
   #tabrow::-webkit-scrollbar-thumb { background: #ced4da; border-radius: 4px; }
   #tabrow::-webkit-scrollbar-thumb:hover { background: #adb5bd; }
   #tabrow::-webkit-scrollbar-track { background: transparent; }
-  .group { display: flex; align-items: flex-end; gap: 4px; padding-right: 8px; margin-right: 2px; border-right: 1px solid #ced4da; flex-shrink: 0; }
-  .gmark { width: 26px; height: 30px; border: none; border-radius: 8px 8px 0 0; color: #ffffff; font-size: 15px; font-weight: 700; cursor: pointer; flex-shrink: 0; opacity: 0.55; }
-  .gname { align-self: center; max-width: 96px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 600; color: #343a40; flex-shrink: 1; user-select: none; }
-  .gname-edit { align-self: center; width: 96px; height: 22px; font-size: 12px; padding: 0 6px; border: 1px solid #4dabf7; border-radius: 6px; outline: none; flex-shrink: 0; }
-  .gmark.active { opacity: 1; }
-  .gmark.hibernated { opacity: 0.28; filter: grayscale(0.7); }
-  .gmark:hover { opacity: 1; }
+  #grouplist { display: flex; flex-direction: column; gap: 4px; }
+  #sidebar { width: 152px; flex-shrink: 0; height: 100%; overflow-y: auto; overflow-x: hidden; padding: 8px 6px; display: flex; flex-direction: column; gap: 4px; background: #e9ecef; border-right: 1px solid #ced4da; scrollbar-width: thin; }
+  #maincol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .group { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px; border-left: 3px solid transparent; border-radius: 8px; cursor: pointer; flex-shrink: 0; user-select: none; opacity: 0.75; }
+  .group:hover { background: #dee2e6; opacity: 1; }
+  .group.active { background: #ffffff; opacity: 1; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+  .group.hibernated { opacity: 0.45; filter: grayscale(0.6); }
+  .group.hibernated:hover { opacity: 0.85; }
+  .gmark { width: 24px; height: 24px; border-radius: 7px; color: #ffffff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .gname { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: #343a40; }
+  .gcount { font-size: 11px; color: #868e96; background: #dee2e6; border-radius: 8px; padding: 0 6px; flex-shrink: 0; }
+  .group.active .gcount { background: #f1f3f5; }
+  .gname-edit { flex: 1; min-width: 0; height: 24px; font-size: 12px; padding: 0 6px; border: 1px solid #4dabf7; border-radius: 6px; outline: none; }
   .tab { display: flex; align-items: center; gap: 6px; max-width: 180px; min-width: 90px; flex: 1 1 0; height: 30px; padding: 0 8px; border: none; border-top: 3px solid transparent; border-radius: 8px 8px 0 0; background: #dee2e6; color: #495057; font-size: 12px; cursor: pointer; user-select: none; }
-  .group.dragging { opacity: 0.85; box-shadow: 0 2px 10px rgba(0,0,0,0.25); border-radius: 8px 8px 0 0; position: relative; z-index: 5; }
-  .group.drag-over-left { box-shadow: inset 3px 0 0 #4dabf7; }
-  .group.drag-over-right { box-shadow: inset -3px 0 0 #4dabf7; }
+  .group.dragging { opacity: 0.9; box-shadow: 0 2px 10px rgba(0,0,0,0.25); position: relative; z-index: 5; }
+  .group.drag-over-top { box-shadow: inset 0 3px 0 #4dabf7; }
+  .group.drag-over-bottom { box-shadow: inset 0 -3px 0 #4dabf7; }
   .tab.active { background: #ffffff; color: #212529; font-weight: 600; }
   .tab .dot { width: 7px; height: 7px; border-radius: 50%; background: #51cf66; flex-shrink: 0; }
   .tab .dot.loading { background: #fab005; animation: blink 1s infinite; }
@@ -31,10 +37,10 @@
   .tab .close:hover { background: #e9ecef; color: #212529; }
   .gadd { width: 24px; height: 30px; border: none; border-radius: 8px 8px 0 0; background: transparent; font-size: 16px; color: #495057; cursor: pointer; flex-shrink: 0; }
   .gadd:hover { background: #dee2e6; }
-  .gclose { width: 22px; height: 30px; border: none; border-radius: 8px 8px 0 0; background: transparent; font-size: 14px; color: #868e96; cursor: pointer; flex-shrink: 0; }
+  .gclose { width: 20px; height: 24px; border: none; border-radius: 6px; background: transparent; font-size: 14px; color: #adb5bd; cursor: pointer; flex-shrink: 0; padding: 0; }
   .gclose:hover { background: #ffe3e3; color: #c92a2a; }
-  #newgroup { height: 30px; padding: 0 10px; border: none; border-radius: 8px 8px 0 0; background: transparent; font-size: 13px; color: #495057; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
-  #newgroup:hover:not(:disabled) { background: #dee2e6; }
+  #newgroup { height: 34px; margin-top: 2px; border: 1px dashed #adb5bd; border-radius: 8px; background: transparent; font-size: 13px; color: #495057; cursor: pointer; flex-shrink: 0; white-space: nowrap; }
+  #newgroup:hover:not(:disabled) { background: #dee2e6; border-color: #868e96; }
   #newgroup:disabled { opacity: 0.35; cursor: default; }
   #navrow { display: flex; align-items: center; gap: 6px; height: 40px; padding: 4px 8px; background: #ffffff; border-top: 1px solid #e9ecef; }
   .navbtn { width: 30px; height: 30px; border: none; border-radius: 6px; background: transparent; font-size: 15px; color: #343a40; cursor: pointer; }
@@ -42,46 +48,49 @@
   .navbtn:disabled { opacity: 0.3; cursor: default; }
   #url { flex: 1; height: 30px; border: 1px solid #dee2e6; border-radius: 15px; padding: 0 14px; font-size: 13px; outline: none; background: #f8f9fa; }
   #url:focus { border-color: #4dabf7; background: #ffffff; }
-  #badge { font-size: 11px; color: #868e96; white-space: nowrap; padding: 0 4px; }
-  #closedbtn { height: 30px; padding: 0 12px; border: none; border-radius: 15px; background: #f1f3f5; font-size: 12px; color: #495057; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+  #closedbtn { height: 34px; margin-top: auto; padding: 0 12px; border: none; border-radius: 8px; background: #dee2e6; flex-shrink: 0; font-size: 12px; color: #495057; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
   #closedbtn:hover { background: #e9ecef; }
   #closedbtn.open { background: #dbe9fb; color: #1971c2; }
-  #closedpanel { background: #ffffff; border-top: 1px solid #e9ecef; }
+  #closedpanel { background: #ffffff; border: 1px solid #dee2e6; border-radius: 8px; margin-top: 4px; flex-shrink: 0; }
   #closedpanel[hidden] { display: none; }
   .cp-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px 1px; }
   .cp-title { font-size: 12px; font-weight: 700; color: #343a40; }
   #cphint { font-size: 12px; color: #e03131; }
   #cpclose { border: none; background: transparent; font-size: 15px; color: #868e96; cursor: pointer; margin-left: auto; padding: 0 2px; }
-  #closedlist { overflow-y: auto; max-height: 296px; padding: 2px 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+  #closedlist { overflow-y: auto; max-height: 320px; padding: 2px 6px 8px; display: flex; flex-direction: column; gap: 4px; }
   .cp-empty { font-size: 12px; color: #868e96; padding: 6px 4px; }
-  .cp-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #e8f1fd; }
+  .cp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 8px; border-radius: 8px; background: #e8f1fd; }
   .cp-row:hover { background: #d9e8fb; }
-  .cp-name { font-size: 13px; font-weight: 600; color: #212529; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-shrink: 0; }
-  .cp-meta { font-size: 11px; color: #5b7a9e; max-width: 300px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .cp-name { font-size: 13px; font-weight: 600; color: #212529; max-width: 110px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-shrink: 0; }
+  .cp-meta { font-size: 11px; color: #5b7a9e; max-width: 120px; flex-basis: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .cp-btn { height: 24px; padding: 0 9px; border: 1px solid #dee2e6; border-radius: 12px; background: #ffffff; font-size: 12px; color: #343a40; cursor: pointer; flex-shrink: 0; }
   .cp-btn:hover { background: #f1f3f5; }
   .cp-btn.danger { color: #c92a2a; border-color: #ffc9c9; }
   .cp-btn.danger:hover { background: #fff5f5; }
-  .cp-name-edit { width: 180px; height: 24px; font-size: 13px; padding: 0 8px; border: 1px solid #4dabf7; border-radius: 6px; outline: none; flex-shrink: 0; }
+  .cp-name-edit { width: 110px; height: 24px; font-size: 13px; padding: 0 8px; border: 1px solid #4dabf7; border-radius: 6px; outline: none; flex-shrink: 0; }
 </style>
 </head>
 <body>
+  <div id="sidebar">
+    <div id="grouplist"></div>
+    <button id="closedbtn" title="查看已关闭的组（可重新打开、改名或彻底删除）">已关闭的组</button>
+    <div id="closedpanel" hidden>
+      <div class="cp-head">
+        <span class="cp-title">已关闭的组</span>
+        <span id="cphint"></span>
+        <button id="cpclose" title="收起">×</button>
+      </div>
+      <div id="closedlist"></div>
+    </div>
+  </div>
+  <div id="maincol">
   <div id="tabrow"></div>
   <div id="navrow">
     <button class="navbtn" id="back" title="后退">←</button>
     <button class="navbtn" id="forward" title="前进">→</button>
     <button class="navbtn" id="reload" title="刷新">↻</button>
     <input id="url" placeholder="输入网址或搜索内容，回车打开" spellcheck="false">
-    <span id="badge"></span>
-    <button id="closedbtn" title="查看已关闭的组（可重新打开、改名或彻底删除）">已关闭的组</button>
   </div>
-  <div id="closedpanel" hidden>
-    <div class="cp-head">
-      <span class="cp-title">已关闭的组</span>
-      <span id="cphint"></span>
-      <button id="cpclose" title="收起">×</button>
-    </div>
-    <div id="closedlist"></div>
   </div>
   <script src="tabbar.js"></script>
 </body>
