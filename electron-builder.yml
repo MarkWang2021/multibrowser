@@ -14,6 +14,7 @@ files:
   - popup-handler.js
   - context-menu.js
   - group-order.js
+  - tab-close.js
   - closed-groups.js
   - hibernation.js
   - hibernation-settings.js

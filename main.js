@@ -51,6 +51,7 @@ const { defaultSettings, validateProxySettings, buildProxyConfig, proxyLabel } =
 const { createWindowOpenHandler } = require('./popup-handler');
 const { buildPageMenuItems, buildTabMenuItems, buildGroupMenuItems } = require('./context-menu');
 const { applyGroupOrder, sameOrder } = require('./group-order');
+const { pickSameGroupTabId } = require('./tab-close');
 const { toClosedEntry, archiveClosed, findClosed, removeClosed, renameClosed } = require('./closed-groups');
 const { planHibernation, CHECK_MS } = require('./hibernation');
 const {
@@ -665,7 +666,7 @@ function closeTab(id) {
     if (entry) closedGroups = archiveClosed(closedGroups, entry);
     groups.splice(groups.indexOf(group), 1);
   } else if (group.activeTabId === id) {
-    group.activeTabId = group.tabs[0].id;
+    group.activeTabId = pickSameGroupTabId(group.tabs, indexInGroup);
   }
   if (groups.length === 0) {
     const g = createGroup();
@@ -673,9 +674,15 @@ function closeTab(id) {
     return;
   }
   if (activeTabId === id) {
-    const flatAfter = flatTabs();
-    const next = flatAfter[Math.min(flatIdx, flatAfter.length - 1)];
-    if (next) activateTab(next.tab.id);
+    // 优先停在原组激活相邻标签；原组已关空归档时才切到扁平相邻组。
+    const sameGroupId = pickSameGroupTabId(group.tabs, indexInGroup);
+    if (sameGroupId) {
+      activateTab(sameGroupId);
+    } else {
+      const flatAfter = flatTabs();
+      const next = flatAfter[Math.min(flatIdx, flatAfter.length - 1)];
+      if (next) activateTab(next.tab.id);
+    }
   } else {
     pushState();
   }
