@@ -38,6 +38,13 @@ const path = require('path');
 // 再改应用名，避免 productName 变化导致分组/登录数据丢失。
 app.setPath('userData', path.join(app.getPath('appData'), 'multibrowser'));
 app.setName('多分组浏览器');
+// 1.4.6 修回归：改名后默认 UA 带中文应用名「多分组浏览器/x.y.z」，
+// 部分网站（如 muse.ai）拒非 ASCII UA 返回 4xx。把 UA 中应用名段
+// 换回 multibrowser，确保纯 ASCII、与改名前一致；显示名不受影响。
+app.userAgentFallback = app.userAgentFallback.replace(
+  `${app.name}/${app.getVersion()}`,
+  `multibrowser/${app.getVersion()}`
+);
 const fs = require('fs');
 const crypto = require('crypto');
 const { defaultSettings, validateProxySettings, buildProxyConfig, proxyLabel } = require('./proxy-config');
