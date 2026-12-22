@@ -25,8 +25,11 @@ jobs:
           APP=$(find dist -maxdepth 4 -name "*.app" -type d | head -1)
           echo "Signing: $APP"
           test -n "$APP"
-          file "$APP/Contents/MacOS/multibrowser"
-          lipo -archs "$APP/Contents/MacOS/multibrowser"
+          BIN=$(find "$APP/Contents/MacOS" -maxdepth 1 -type f -perm +111 | head -1)
+          echo "Executable: $BIN"
+          test -n "$BIN"
+          file "$BIN"
+          lipo -archs "$BIN"
           codesign --force --deep --sign - "$APP"
           codesign --verify --verbose "$APP"
           echo "APP_PATH=$APP" >> "$GITHUB_ENV"
