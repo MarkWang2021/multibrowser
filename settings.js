@@ -141,7 +141,7 @@ const UI_ROWS = [
   ['sidebar', '左侧栏字体', '组名与色标数字（标签计数等小字随之派生）'],
   ['tab', 'Tab 页字体', '标签标题与地址栏（地址栏比标签大 1 号）'],
 ];
-const uiState = { fonts: { menu: { family: '', size: 14 }, sidebar: { family: '', size: 13 }, tab: { family: '', size: 12 } }, sidebarGap: 4 };
+const uiState = { fonts: { menu: { family: '', size: 12 }, sidebar: { family: '', size: 12 }, tab: { family: '', size: 12 } }, sidebarGap: 4 };
 const uiRowEls = {};
 let uiSendTimer = null;
 function sendUi() {

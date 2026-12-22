@@ -87,12 +87,12 @@ let currentProxy = defaultSettings();
 let currentHibernation = defaultHibernationSettings();
 let sidebarWidth = SIDEBAR_DEFAULT; // 左侧组列宽，可拖动调整并持久化（1.4.1）
 // 界面字体/间距（1.4.2）：菜单栏/左侧栏/Tab 页各自字体+字号，左栏组行间距。
-// 默认字号 = 1.4.1 现值减 1 号（菜单 15->14、组名 14->13、标签 13->12、
-// 地址栏 14->13 随 Tab 字号 +1 派生）；family 空串 = 系统默认字体栈。
+// 默认字号四处统一 12（1.4.3 用户定：菜单/组名/标签/地址栏均为 12，
+// 地址栏与标签同字号、不再 +1 派生）；family 空串 = 系统默认字体栈。
 const UI_DEFAULTS = {
   fonts: {
-    menu: { family: '', size: 14 },
-    sidebar: { family: '', size: 13 },
+    menu: { family: '', size: 12 },
+    sidebar: { family: '', size: 12 },
     tab: { family: '', size: 12 },
   },
   sidebarGap: 4, // 组行间距 px（1.4.1 现值 gap:4）

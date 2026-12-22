@@ -9,9 +9,9 @@
      实际值由主进程经 tabs:state 的 ui 字段下发覆盖（设置里可调） */
   :root {
     --menu-font: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    --menu-size: 14px;
+    --menu-size: 12px;
     --sidebar-font: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    --sidebar-size: 13px;
+    --sidebar-size: 12px;
     --tab-font: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     --tab-size: 12px;
     --sidebar-gap: 4px;
@@ -71,7 +71,7 @@
   .navbtn { width: 36px; height: 36px; border: none; border-radius: 6px; background: transparent; font-size: calc(var(--tab-size) + 4px); color: #343a40; cursor: pointer; }
   .navbtn:hover:not(:disabled) { background: #f1f3f5; }
   .navbtn:disabled { opacity: 0.3; cursor: default; }
-  #url { flex: 1; height: 36px; border: 1px solid #dee2e6; border-radius: 18px; padding: 0 16px; font-family: var(--tab-font); font-size: calc(var(--tab-size) + 1px); outline: none; background: #f8f9fa; }
+  #url { flex: 1; height: 36px; border: 1px solid #dee2e6; border-radius: 18px; padding: 0 16px; font-family: var(--tab-font); font-size: var(--tab-size); outline: none; background: #f8f9fa; }
   #url:focus { border-color: #4dabf7; background: #ffffff; }
   #closedbtn { height: 38px; margin-top: auto; padding: 0 12px; border: none; border-radius: 8px; background: #dee2e6; flex-shrink: 0; font-family: var(--sidebar-font); font-size: calc(var(--sidebar-size) - 2px); color: #495057; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
   #closedbtn:hover { background: #e9ecef; }
