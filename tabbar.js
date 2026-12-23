@@ -460,11 +460,14 @@ const MENUS = [
 ];
 let openMenu = null; // { btn, dd }
 
-function closeMenu() {
+// notify=false 用于菜单间直接切换：不通知主进程恢复网页视图，
+// 避免切换瞬间网页闪现盖住新菜单（1.4.8）。
+function closeMenu(notify = true) {
   if (!openMenu) return;
   openMenu.btn.classList.remove('open');
   openMenu.dd.hidden = true;
   openMenu = null;
+  if (notify) window.tabsApi.menuOverlay(false);
 }
 
 for (const menu of MENUS) {
@@ -499,11 +502,13 @@ for (const menu of MENUS) {
   btn.addEventListener('mousedown', (e) => e.preventDefault());
   btn.addEventListener('click', () => {
     if (openMenu && openMenu.btn === btn) { closeMenu(); return; }
-    closeMenu();
+    closeMenu(false);
     dd.style.left = btn.offsetLeft + 'px';
     dd.hidden = false;
     btn.classList.add('open');
     openMenu = { btn, dd };
+    // 内容视图层级高于标签栏：通知主进程临时隐藏当前网页，防下拉被盖（1.4.8）
+    window.tabsApi.menuOverlay(true);
   });
   // 菜单已打开时滑过其他菜单名直接切换（与原生菜单一致）
   btn.addEventListener('mouseenter', () => {
@@ -516,6 +521,7 @@ document.addEventListener('mousedown', (e) => {
   if (openMenu && !menubar.contains(e.target)) closeMenu();
 });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('blur', () => closeMenu()); // 失焦关菜单并恢复网页显示（1.4.8）
 
 /* ------------------------------------------------------------------ */
 /* 左栏拖宽（1.4.1）：拖右边缘手柄，110-320px；拖动中本地改宽并     */

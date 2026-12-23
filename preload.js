@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('tabsApi', {
   platform: process.platform, // darwin 不显示自绘菜单栏（用系统菜单栏）
   setSidebarWidth: (px) => ipcRenderer.send('tabs:sidebar-width', px),
   menuAction: (action) => ipcRenderer.send('tabs:menu-action', action),
+  menuOverlay: (open) => ipcRenderer.send('tabs:menu-overlay', !!open),
   newTab: () => ipcRenderer.send('tabs:new'),
   newTabInGroup: (groupId) => ipcRenderer.send('tabs:new-in-group', groupId),
   newGroup: () => ipcRenderer.send('tabs:new-group'),

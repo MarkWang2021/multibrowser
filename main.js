@@ -87,6 +87,7 @@ const UI_FILE = path.join(app.getPath('userData'), 'ui-settings.json');
 let mainWindow = null;
 let tabbarView = null;
 let panelExtraHeight = 0; // 「已关闭的组」面板打开时标签栏的额外高度（渲染进程上报）
+let menuOverlayOpen = false; // 自绘菜单下拉打开中（1.4.8）：内容视图层级高于标签栏 HTML，菜单打开时临时隐藏当前网页视图防遮挡
 let settingsWindow = null;
 // groups: [{ id, partition, name, lastUsedAt, hibernated, activeTabId,
 //            tabs: [{ id, title, url, loading, canGoBack, canGoForward, loaded, view, webContents }] }]
@@ -377,6 +378,15 @@ function normalizeInput(input) {
 /* ------------------------------------------------------------------ */
 /* 布局与状态同步                                                      */
 /* ------------------------------------------------------------------ */
+// 统一校正网页视图可见性：只有激活标签可见；自绘菜单下拉打开时
+// 全部隐藏（内容视图盖在标签栏之上，不隐藏下拉菜单会被网页遮住，
+// 1.4.8 修复），菜单关闭后恢复激活标签。
+function applyTabVisibility() {
+  for (const { tab } of flatTabs()) {
+    if (tab.view) tab.view.setVisible(!menuOverlayOpen && tab.id === activeTabId);
+  }
+}
+
 function layout() {
   if (!mainWindow) return;
   const [w, h] = mainWindow.getContentSize();
@@ -511,7 +521,7 @@ function buildTabView(group, tab, opts) {
 
   addViewToWindow(wrapped);
   // 只有当前激活标签可见，其余先藏好（activateTab 会再统一校正）。
-  wrapped.setVisible(tab.id === activeTabId);
+  wrapped.setVisible(!menuOverlayOpen && tab.id === activeTabId);
   if (load) loadTab(tab);
 }
 
@@ -606,9 +616,7 @@ function activateTab(id) {
   activeGroupId = group.id;
   activeTabId = id;
   group.activeTabId = id;
-  for (const { tab: t } of flatTabs()) {
-    if (t.view) t.view.setVisible(t.id === id);
-  }
+  applyTabVisibility();
   layout();
   pushState();
 }
@@ -1541,6 +1549,11 @@ ipcMain.on('tabs:sidebar-width', (_e, px) => {
   // 左栏拖宽（1.4.1）：渲染进程拖动中实时上报，内容视图跟随 relayout
   const v = clampSidebarWidth(px);
   if (v !== sidebarWidth) { sidebarWidth = v; layout(); saveUiSettingsSoon(); }
+});
+ipcMain.on('tabs:menu-overlay', (_e, open) => {
+  // 自绘菜单下拉开/关（1.4.8）：打开时隐藏当前网页视图，防下拉被网页盖住。
+  const v = !!open;
+  if (v !== menuOverlayOpen) { menuOverlayOpen = v; applyTabVisibility(); }
 });
 ipcMain.on('tabs:menu-action', (_e, action) => {
   // 自绘菜单栏动作（1.4.1，Windows/Linux）；与原原生菜单一一对应。
