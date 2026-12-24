@@ -77,7 +77,7 @@ const SIDEBAR_MIN = 110; // 左侧组列可拖宽范围（1.4.1）
 const SIDEBAR_MAX = 320;
 const SIDEBAR_DEFAULT = 152;
 const NEW_TAB_URL = 'about:blank';
-const SEARCH_ENGINE = 'https://duckduckgo.com/?q='; // 改这里可换默认搜索引擎
+const SEARCH_ENGINE = 'https://www.bing.com/search?q='; // 改这里可换默认搜索引擎
 
 const TABS_FILE = path.join(app.getPath('userData'), 'tabs.json');
 const PROXY_FILE = path.join(app.getPath('userData'), 'proxy-settings.json');
