@@ -4,6 +4,9 @@ artifactName: "multibrowser ${version}.${ext}"
 files:
   - main.js
   - preload.js
+  - menu.html
+  - menu.js
+  - menu-preload.js
   - tabbar.html
   - tabbar.js
   - settings.html

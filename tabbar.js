@@ -431,97 +431,39 @@ urlInput.addEventListener('keydown', (e) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* 自绘菜单栏（1.4.1）：Windows/Linux 原生菜单字号太小且不可控，     */
-/* 改 HTML 菜单（15px）；macOS 用系统菜单栏，这里不显示。菜单项与    */
-/* 原原生菜单一一对应，动作经 IPC 回主进程执行。点菜单时              */
-/* preventDefault 保住地址栏等输入框的焦点与选区，编辑类才有效。    */
+/* 自绘菜单栏（1.4.1，1.4.10 改独立原生窗口）：Windows/Linux 原生    */
+/* 菜单字号太小且不可控，菜单栏按钮仍 HTML 画，下拉改主进程的        */
+/* frameless 子窗口（盖在网页视图之上，打开时网页区不再空白）。      */
+/* macOS 用系统菜单栏，这里不显示。菜单项定义在主进程 MENUS。        */
 /* ------------------------------------------------------------------ */
-const MENUS = [
-  { label: '设置', items: [
-    { label: '代理设置...', action: 'proxy-settings', accel: 'Ctrl+,' },
-    { label: '休眠设置...', action: 'hibernation-settings' },
-    { label: '界面设置...', action: 'appearance-settings' },
-    { sep: true },
-    { label: '退出', action: 'quit' },
-  ] },
-  { label: '备份', items: [
-    { label: '导出备份...', action: 'export-backup' },
-    { label: '导入备份...', action: 'import-backup' },
-  ] },
-  { label: '编辑', items: [
-    { label: '撤销', action: 'undo', accel: 'Ctrl+Z' },
-    { label: '重做', action: 'redo', accel: 'Ctrl+Y' },
-    { sep: true },
-    { label: '剪切', action: 'cut', accel: 'Ctrl+X' },
-    { label: '复制', action: 'copy', accel: 'Ctrl+C' },
-    { label: '粘贴', action: 'paste', accel: 'Ctrl+V' },
-    { label: '全选', action: 'select-all', accel: 'Ctrl+A' },
-  ] },
-];
-let openMenu = null; // { btn, dd }
+const MENU_LABELS = ['设置', '备份', '编辑'];
+let openMenuLabel = null; // 主进程回报的当前打开菜单名
 
-// notify=false 用于菜单间直接切换：不通知主进程恢复网页视图，
-// 避免切换瞬间网页闪现盖住新菜单（1.4.8）。
-function closeMenu(notify = true) {
-  if (!openMenu) return;
-  openMenu.btn.classList.remove('open');
-  openMenu.dd.hidden = true;
-  openMenu = null;
-  if (notify) window.tabsApi.menuOverlay(false);
-}
+window.tabsApi.onMenuState((name) => {
+  openMenuLabel = name || null;
+  for (const btn of menubar.querySelectorAll('.menubtn')) {
+    btn.classList.toggle('open', btn.textContent === openMenuLabel);
+  }
+});
 
-for (const menu of MENUS) {
+for (const label of MENU_LABELS) {
   const btn = document.createElement('button');
   btn.className = 'menubtn';
-  btn.textContent = menu.label;
-  const dd = document.createElement('div');
-  dd.className = 'dropdown';
-  dd.hidden = true;
-  for (const item of menu.items) {
-    if (item.sep) {
-      const sep = document.createElement('div');
-      sep.className = 'ddsep';
-      dd.appendChild(sep);
-      continue;
-    }
-    const el = document.createElement('button');
-    el.className = 'dditem';
-    const name = document.createElement('span');
-    name.textContent = item.label;
-    el.appendChild(name);
-    if (item.accel) {
-      const acc = document.createElement('span');
-      acc.className = 'accel';
-      acc.textContent = item.accel;
-      el.appendChild(acc);
-    }
-    el.addEventListener('mousedown', (e) => e.preventDefault());
-    el.addEventListener('click', () => { closeMenu(); window.tabsApi.menuAction(item.action); });
-    dd.appendChild(el);
-  }
-  btn.addEventListener('mousedown', (e) => e.preventDefault());
+  btn.textContent = label;
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // 保住地址栏等输入框焦点与选区
   btn.addEventListener('click', () => {
-    if (openMenu && openMenu.btn === btn) { closeMenu(); return; }
-    closeMenu(false);
-    dd.style.left = btn.offsetLeft + 'px';
-    dd.hidden = false;
-    btn.classList.add('open');
-    openMenu = { btn, dd };
-    // 内容视图层级高于标签栏：通知主进程临时隐藏当前网页，防下拉被盖（1.4.8）
-    window.tabsApi.menuOverlay(true);
+    const r = btn.getBoundingClientRect();
+    window.tabsApi.openMenu(label, { x: r.x, y: r.y, width: r.width, height: r.height }, false);
   });
   // 菜单已打开时滑过其他菜单名直接切换（与原生菜单一致）
   btn.addEventListener('mouseenter', () => {
-    if (openMenu && openMenu.btn !== btn) btn.click();
+    if (openMenuLabel && openMenuLabel !== label) {
+      const r = btn.getBoundingClientRect();
+      window.tabsApi.openMenu(label, { x: r.x, y: r.y, width: r.width, height: r.height }, true);
+    }
   });
   menubar.appendChild(btn);
-  menubar.appendChild(dd);
 }
-document.addEventListener('mousedown', (e) => {
-  if (openMenu && !menubar.contains(e.target)) closeMenu();
-});
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
-window.addEventListener('blur', () => closeMenu()); // 失焦关菜单并恢复网页显示（1.4.8）
 
 /* ------------------------------------------------------------------ */
 /* 左栏拖宽（1.4.1）：拖右边缘手柄，110-320px；拖动中本地改宽并     */

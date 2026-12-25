@@ -22,12 +22,6 @@
   body.darwin #menubar { display: none; }
   .menubtn { border: none; background: transparent; font-family: var(--menu-font); font-size: var(--menu-size); color: #212529; padding: 0 14px; cursor: pointer; border-radius: 6px; margin: 4px 0; }
   .menubtn:hover, .menubtn.open { background: #dee2e6; }
-  .dropdown { position: absolute; top: 38px; min-width: 220px; background: #ffffff; border: 1px solid #ced4da; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.18); padding: 5px; z-index: 60; }
-  .dropdown[hidden] { display: none; }
-  .dditem { display: flex; align-items: center; width: 100%; border: none; background: transparent; font-family: var(--menu-font); font-size: calc(var(--menu-size) - 1px); color: #212529; text-align: left; padding: 8px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-  .dditem:hover { background: #e7f0fe; }
-  .dditem .accel { margin-left: auto; padding-left: 24px; font-size: calc(var(--menu-size) - 3px); color: #868e96; }
-  .ddsep { height: 1px; background: #e9ecef; margin: 5px 8px; }
   #splitter { width: 6px; flex-shrink: 0; cursor: col-resize; background: transparent; margin-left: -3px; margin-right: -3px; position: relative; z-index: 20; touch-action: none; }
   #splitter:hover, #splitter.dragging { background: #4dabf7; }
   body.resizing { cursor: col-resize; user-select: none; }

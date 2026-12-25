@@ -32,7 +32,7 @@
  *    └─ 内容视图 × N（每个标签一个，同一时刻只显示激活的那个）
  */
 
-const { app, BrowserWindow, BrowserView, WebContentsView, ipcMain, Menu, session, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, BrowserView, WebContentsView, ipcMain, Menu, session, clipboard, dialog, screen } = require('electron');
 const path = require('path');
 // 1.4.4 改名「多分组浏览器」：先固定 userData 到旧目录 multibrowser，
 // 再改应用名，避免 productName 变化导致分组/登录数据丢失。
@@ -87,7 +87,10 @@ const UI_FILE = path.join(app.getPath('userData'), 'ui-settings.json');
 let mainWindow = null;
 let tabbarView = null;
 let panelExtraHeight = 0; // 「已关闭的组」面板打开时标签栏的额外高度（渲染进程上报）
-let menuOverlayOpen = false; // 自绘菜单下拉打开中（1.4.8）：内容视图层级高于标签栏 HTML，菜单打开时临时隐藏当前网页视图防遮挡
+let menuWindow = null; // 独立原生菜单窗口（1.4.10）：frameless 子窗口，盖在网页视图之上，菜单打开时网页不再空白
+let openMenuName = null; // 当前打开的菜单名（设置/备份/编辑），null=未打开
+let menuAnchor = null; // 菜单按钮在主窗口内容区的矩形（DIP），定位用
+let menuBlurClosed = null; // { name, at } 失焦关闭记录：点同一按钮关菜单时 blur 先于 click，防 click 又把菜单打开
 let settingsWindow = null;
 // groups: [{ id, partition, name, lastUsedAt, hibernated, activeTabId,
 //            tabs: [{ id, title, url, loading, canGoBack, canGoForward, loaded, view, webContents }] }]
@@ -378,12 +381,11 @@ function normalizeInput(input) {
 /* ------------------------------------------------------------------ */
 /* 布局与状态同步                                                      */
 /* ------------------------------------------------------------------ */
-// 统一校正网页视图可见性：只有激活标签可见；自绘菜单下拉打开时
-// 全部隐藏（内容视图盖在标签栏之上，不隐藏下拉菜单会被网页遮住，
-// 1.4.8 修复），菜单关闭后恢复激活标签。
+// 统一校正网页视图可见性：只有激活标签可见。菜单是独立原生窗口
+// （1.4.10），不再需要打开菜单时隐藏网页（1.4.8 的临时做法已移除）。
 function applyTabVisibility() {
   for (const { tab } of flatTabs()) {
-    if (tab.view) tab.view.setVisible(!menuOverlayOpen && tab.id === activeTabId);
+    if (tab.view) tab.view.setVisible(tab.id === activeTabId);
   }
 }
 
@@ -521,7 +523,7 @@ function buildTabView(group, tab, opts) {
 
   addViewToWindow(wrapped);
   // 只有当前激活标签可见，其余先藏好（activateTab 会再统一校正）。
-  wrapped.setVisible(!menuOverlayOpen && tab.id === activeTabId);
+  wrapped.setVisible(tab.id === activeTabId);
   if (load) loadTab(tab);
 }
 
@@ -1397,6 +1399,155 @@ function openSettingsWindow(section) {
   settingsWindow.loadFile(path.join(__dirname, 'settings.html'), { query: { section: sec } });
 }
 
+/* ------------------------------------------------------------------ */
+/* 独立原生菜单窗口（1.4.10）：设置/备份/编辑下拉改 frameless 子窗口， */
+/* 盖在网页视图之上，打开时网页区不再空白（替代 1.4.8 隐藏网页做法）。 */
+/* 窗口复用一个：定位跟随按钮（DIP 坐标，多屏按 workArea 钳制），     */
+/* 失焦/Esc/主窗口移动缩放关闭，点选项回传 action 在主进程执行。       */
+/* ------------------------------------------------------------------ */
+const MENUS = [
+  { label: '设置', items: [
+    { label: '代理设置...', action: 'proxy-settings', accel: 'Ctrl+,' },
+    { label: '休眠设置...', action: 'hibernation-settings' },
+    { label: '界面设置...', action: 'appearance-settings' },
+    { sep: true },
+    { label: '退出', action: 'quit' },
+  ] },
+  { label: '备份', items: [
+    { label: '导出备份...', action: 'export-backup' },
+    { label: '导入备份...', action: 'import-backup' },
+  ] },
+  { label: '编辑', items: [
+    { label: '撤销', action: 'undo', accel: 'Ctrl+Z' },
+    { label: '重做', action: 'redo', accel: 'Ctrl+Y' },
+    { sep: true },
+    { label: '剪切', action: 'cut', accel: 'Ctrl+X' },
+    { label: '复制', action: 'copy', accel: 'Ctrl+C' },
+    { label: '粘贴', action: 'paste', accel: 'Ctrl+V' },
+    { label: '全选', action: 'select-all', accel: 'Ctrl+A' },
+  ] },
+];
+const MENU_SHADOW_PAD = 10; // menu.html 外层留白（阴影），定位时扣除
+
+function notifyMenuState() {
+  if (tabbarView && !tabbarView.webContents.isDestroyed()) {
+    tabbarView.webContents.send('tabs:menu-state', openMenuName);
+  }
+}
+
+function ensureMenuWindow() {
+  if (menuWindow && !menuWindow.isDestroyed()) return menuWindow;
+  menuWindow = new BrowserWindow({
+    parent: mainWindow || undefined,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    show: false,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'menu-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+    },
+  });
+  menuWindow.setMenu(null);
+  menuWindow.on('blur', () => {
+    // 失焦关闭；记下关闭的菜单名与时间，紧接着的同按钮 click 视为
+    // 「点按钮关闭」而非重新打开（blur 先于 click 到达）。
+    if (openMenuName) menuBlurClosed = { name: openMenuName, at: Date.now() };
+    closeMenuWindow();
+  });
+  menuWindow.on('closed', () => { menuWindow = null; openMenuName = null; notifyMenuState(); });
+  menuWindow.loadFile(path.join(__dirname, 'menu.html'));
+  return menuWindow;
+}
+
+function closeMenuWindow() {
+  if (!openMenuName && !(menuWindow && menuWindow.isVisible())) return;
+  openMenuName = null;
+  menuAnchor = null;
+  if (menuWindow && !menuWindow.isDestroyed() && menuWindow.isVisible()) menuWindow.hide();
+  notifyMenuState();
+}
+
+function openMenuWindow(name, rect, switchOnly) {
+  const menu = MENUS.find((m) => m.label === name);
+  if (!menu || !mainWindow || mainWindow.isDestroyed()) return;
+  if (openMenuName === name) { if (!switchOnly) closeMenuWindow(); return; }
+  if (switchOnly && !openMenuName) return; // 悬停切换只在已有菜单打开时生效
+  if (!switchOnly && menuBlurClosed && menuBlurClosed.name === name && Date.now() - menuBlurClosed.at < 350) {
+    menuBlurClosed = null; // 点同一按钮关闭：吞掉这次 click 的打开
+    return;
+  }
+  openMenuName = name;
+  menuAnchor = rect && typeof rect === 'object' ? rect : { x: 8, y: 0, width: 60, height: 38 };
+  const win = ensureMenuWindow();
+  const send = () => {
+    if (!win.isDestroyed() && openMenuName === name) {
+      win.webContents.send('menu:show', { items: menu.items, ui: uiSettings });
+    }
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+  notifyMenuState();
+}
+
+// 菜单渲染进程上报实际尺寸后定位并显示：按钮左对齐、菜单栏下沿，
+// 按按钮所在显示器 workArea 钳制（多屏/DPI 均走 DIP 坐标）。
+ipcMain.on('menu:size', (_e, w, h) => {
+  if (!menuWindow || menuWindow.isDestroyed() || !openMenuName || !mainWindow) return;
+  const width = Math.max(120, Math.round(Number(w) || 240));
+  const height = Math.max(40, Math.round(Number(h) || 120));
+  const content = mainWindow.getContentBounds();
+  let x = Math.round(content.x + (Number(menuAnchor.x) || 0) - MENU_SHADOW_PAD);
+  let y = Math.round(content.y + 38 - MENU_SHADOW_PAD); // 菜单栏高 38
+  const area = screen.getDisplayMatching({ x, y, width, height }).workArea;
+  x = Math.min(Math.max(x, area.x), area.x + Math.max(0, area.width - width));
+  y = Math.min(Math.max(y, area.y), area.y + Math.max(0, area.height - height));
+  menuWindow.setBounds({ x, y, width, height });
+  menuWindow.show();
+  menuWindow.focus();
+});
+
+ipcMain.on('menu:pick', (_e, action) => {
+  closeMenuWindow();
+  handleMenuAction(action);
+});
+ipcMain.on('menu:close', () => {
+  closeMenuWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+});
+
+function handleMenuAction(action) {
+  // 菜单动作（Windows/Linux 自绘菜单栏）；编辑类作用于标签栏
+  // webContents 当前聚焦的输入框（地址栏/改名框），菜单窗口虽短暂
+  // 拿焦点，输入框选区仍保留；执行前把焦点还给主窗口与标签栏。
+  const wc = tabbarView ? tabbarView.webContents : null;
+  const editActions = ['undo', 'redo', 'cut', 'copy', 'paste', 'select-all'];
+  if (editActions.includes(action)) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
+    if (wc && !wc.isDestroyed()) wc.focus();
+  }
+  switch (action) {
+    case 'proxy-settings': openSettingsWindow('proxy'); break;
+    case 'hibernation-settings': openSettingsWindow('hibernation'); break;
+    case 'appearance-settings': openSettingsWindow('appearance'); break;
+    case 'quit': app.quit(); break;
+    case 'export-backup': openBackupExportWindow(); break;
+    case 'import-backup': importBackup(); break;
+    case 'undo': if (wc) wc.undo(); break;
+    case 'redo': if (wc) wc.redo(); break;
+    case 'cut': if (wc) wc.cut(); break;
+    case 'copy': if (wc) wc.copy(); break;
+    case 'paste': if (wc) wc.paste(); break;
+    case 'select-all': if (wc) wc.selectAll(); break;
+    default: break;
+  }
+}
+
 function buildMenu() {
   // 1.4.1：Windows/Linux 原生菜单字号不可控且太小，改 tabbar 内
   // 自绘菜单栏（大字号），原生菜单隐藏；菜单动作走 tabs:menu-action
@@ -1461,7 +1612,9 @@ function createWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.on('closed', () => { mainWindow = null; });
-  mainWindow.on('resize', layout);
+  mainWindow.on('resize', () => { closeMenuWindow(); layout(); });
+  mainWindow.on('move', () => closeMenuWindow()); // 主窗口移动/缩放时关菜单，避免菜单悬空错位（1.4.10）
+  mainWindow.on('minimize', () => closeMenuWindow());
   // 关闭整个程序要确认（1.1.8）：点窗口 × 先弹确认框，确认后才真关。
   let quitConfirmed = false;
   mainWindow.on('close', (e) => {
@@ -1550,32 +1703,8 @@ ipcMain.on('tabs:sidebar-width', (_e, px) => {
   const v = clampSidebarWidth(px);
   if (v !== sidebarWidth) { sidebarWidth = v; layout(); saveUiSettingsSoon(); }
 });
-ipcMain.on('tabs:menu-overlay', (_e, open) => {
-  // 自绘菜单下拉开/关（1.4.8）：打开时隐藏当前网页视图，防下拉被网页盖住。
-  const v = !!open;
-  if (v !== menuOverlayOpen) { menuOverlayOpen = v; applyTabVisibility(); }
-});
-ipcMain.on('tabs:menu-action', (_e, action) => {
-  // 自绘菜单栏动作（1.4.1，Windows/Linux）；与原原生菜单一一对应。
-  // 编辑类作用于标签栏 webContents 当前聚焦的输入框（地址栏/改名框），
-  // 渲染进程点菜单时 preventDefault 保住焦点与选区。
-  const wc = tabbarView ? tabbarView.webContents : null;
-  switch (action) {
-    case 'proxy-settings': openSettingsWindow('proxy'); break;
-    case 'hibernation-settings': openSettingsWindow('hibernation'); break;
-    case 'appearance-settings': openSettingsWindow('appearance'); break;
-    case 'quit': app.quit(); break;
-    case 'export-backup': openBackupExportWindow(); break;
-    case 'import-backup': importBackup(); break;
-    case 'undo': if (wc) wc.undo(); break;
-    case 'redo': if (wc) wc.redo(); break;
-    case 'cut': if (wc) wc.cut(); break;
-    case 'copy': if (wc) wc.copy(); break;
-    case 'paste': if (wc) wc.paste(); break;
-    case 'select-all': if (wc) wc.selectAll(); break;
-    default: break;
-  }
-});
+ipcMain.on('tabs:open-menu', (_e, name, rect, switchOnly) => openMenuWindow(name, rect, !!switchOnly));
+ipcMain.on('tabs:menu-action', (_e, action) => handleMenuAction(action));
 ipcMain.on('tabs:reorder-groups', (_e, orderedIds) => reorderGroups(orderedIds));
 ipcMain.on('tabs:activate', (_e, id) => activateTab(id));
 ipcMain.on('tabs:activate-group', (_e, id) => activateGroup(id));

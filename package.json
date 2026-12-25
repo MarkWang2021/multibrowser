@@ -5,6 +5,6 @@
   "main": "main.js",
   "name": "multibrowser",
   "private": true,
-  "version": "1.4.9",
+  "version": "1.4.10",
   "productName": "多分组浏览器"
 }
