@@ -1451,6 +1451,10 @@ function ensureMenuWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'menu-preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
+      // 菜单窗常驻隐藏复用：关后台节流，隐藏期间渲染进程的定时器/
+      // rAF 不被暂停，二次打开时尺寸上报不卡死（与 menu.js 同步
+      // 上报双保险，修 1.4.10 失焦关闭后菜单再也打不开）。
+      backgroundThrottling: false,
     },
   });
   menuWindow.setMenu(null);

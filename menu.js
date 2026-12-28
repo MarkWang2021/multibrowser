@@ -35,9 +35,11 @@ window.menuApi.onShow((data) => {
     el.addEventListener('click', () => window.menuApi.pick(item.action));
     menuEl.appendChild(el);
   }
-  requestAnimationFrame(() => {
-    window.menuApi.reportSize(wrapEl.offsetWidth, wrapEl.offsetHeight);
-  });
+  // 同步上报尺寸，不能用 requestAnimationFrame：菜单窗 hide 后页面
+  // visibilityState=hidden，rAF 回调被暂停永不触发，尺寸不上报、
+  // 窗口永不显示（1.4.10 实测：首次打开正常，失焦关闭后再点菜单
+  // 无反应）。offsetWidth 读取会强制同步布局，此刻尺寸已是终值。
+  window.menuApi.reportSize(wrapEl.offsetWidth, wrapEl.offsetHeight);
 });
 
 window.addEventListener('keydown', (e) => {
